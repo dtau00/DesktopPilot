@@ -12,7 +12,12 @@ any of them gets WM_CLOSE or LIFETIME seconds pass, and destroys all three.
 With the argument `controls` it shows one window of standard controls
 instead, for the background safety test: a push button that writes
 "clicked" into a label, a one-line edit and a list box long enough to
-scroll. It too is never activated, prints its handles and runs as above."""
+scroll. It too is never activated, prints its handles and runs as above.
+
+With the argument `drop` it shows one window that takes dropped files the
+plain Win32 way (WS_EX_ACCEPTFILES, WM_DROPFILES; OLE answers such a drop
+with the copy effect), for the drag-files test. It prints its handle, then
+one JSON line per drop: the dropped paths and the client point."""
 
 from __future__ import annotations
 
@@ -178,5 +183,65 @@ def controls_main():
     return 0
 
 
+DROP_TITLE = "pilot drop target"
+DROP_RECT = (120, 120, 480, 320)
+WM_DROPFILES = 0x0233
+WS_EX_ACCEPTFILES = 0x10
+
+if sys.platform == "win32":
+    _shell32 = ctypes.WinDLL("shell32")
+    _shell32.DragQueryFileW.restype = ctypes.c_uint
+    _shell32.DragQueryFileW.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint,
+        ctypes.c_wchar_p,
+        ctypes.c_uint,
+    ]
+    _shell32.DragQueryPoint.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    _shell32.DragFinish.argtypes = [ctypes.c_void_p]
+
+
+def dropped_files(hdrop) -> dict:
+    count = _shell32.DragQueryFileW(hdrop, 0xFFFFFFFF, None, 0)
+    names = []
+    for index in range(count):
+        size = _shell32.DragQueryFileW(hdrop, index, None, 0) + 1
+        buffer = ctypes.create_unicode_buffer(size)
+        _shell32.DragQueryFileW(hdrop, index, buffer, size)
+        names.append(buffer.value)
+    point = (ctypes.c_long * 2)()
+    _shell32.DragQueryPoint(hdrop, point)
+    _shell32.DragFinish(hdrop)
+    return {"dropped": names, "point": list(point)}
+
+
+def drop_proc(hwnd, message, wparam, lparam):
+    if message == WM_DROPFILES:
+        print(json.dumps(dropped_files(wparam)), flush=True)
+        return 0
+    return common_proc(hwnd, message, wparam, lparam)
+
+
+def drop_main():
+    ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+    white = win32gui.GetStockObject(win32con.WHITE_BRUSH)
+    atom = register("PilotDropTarget", drop_proc, white)
+    left, top, width, height = DROP_RECT
+    screen_left = win32api.GetSystemMetrics(win32con.SM_XVIRTUALSCREEN)
+    screen_top = win32api.GetSystemMetrics(win32con.SM_YVIRTUALSCREEN)
+    rect = (screen_left + left, screen_top + top, width, height)
+    window = create(atom, DROP_TITLE, rect)
+    style = win32gui.GetWindowLong(window, win32con.GWL_EXSTYLE)
+    win32gui.SetWindowLong(window, win32con.GWL_EXSTYLE, style | WS_EX_ACCEPTFILES)
+    place(window, rect)
+    ctypes.windll.user32.SetTimer(window, 1, LIFETIME * 1000, None)
+    print(json.dumps({"main": window}), flush=True)
+    win32gui.PumpMessages()
+    win32gui.DestroyWindow(window)
+    return 0
+
+
+MODES = {"controls": controls_main, "drop": drop_main}
+
 if __name__ == "__main__":
-    sys.exit(controls_main() if sys.argv[1:] == ["controls"] else main())
+    sys.exit(MODES.get(sys.argv[1] if sys.argv[1:] else "", main)())

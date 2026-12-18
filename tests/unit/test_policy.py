@@ -130,6 +130,17 @@ def test_note_background_marks_the_input():
     assert policy.note_background({"ok": True}) == {"ok": True, "input": "background"}
 
 
+def test_require_live_refuses_background_and_names_the_switch():
+    with pytest.raises(PilotError, match=r"--live .*PILOT_LIVE=1") as caught:
+        policy.require_live(ctx(False), "drag-files")
+    assert "drag-files" in str(caught.value)
+
+
+@pytest.mark.parametrize("context", [ctx(True), None])
+def test_require_live_lets_live_mode_and_no_context_pass(context):
+    policy.require_live(context, "drag-files")
+
+
 # ------------------------------------------------------------------ profile
 
 
