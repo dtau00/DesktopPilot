@@ -19,10 +19,15 @@ to Word.
   usually means the window is too narrow, not a feature gate.
 - **`window_size` is in DIPs**, scaled by the DPI at launch.
 - **`ui type` and `ui keys` cannot drive a WPF pane.** Use `ui set-value`
-  for a text box and `ui select --item` for a combo box. With `--no-live`,
-  `ui type --into` writes through the Value pattern when the element has a
-  writable one (`via: Value`); a `warning` means it typed real keys.
-- **`ui keys` with `--no-live` still sends real keys to Word**, with a
+  for a text box and `ui select --item` for a combo box. In background mode
+  (the default) `ui type --into` writes through the Value pattern when the
+  element has a writable one (`via: Value`); a `warning` means it typed real
+  keys.
+- **Background is the default; `--live` acts as a user.** Pass `--live`
+  for a live user test, or to reproduce an issue that needs real input:
+  Word must then be in front, `ui click` uses the real pointer, and `ui
+  type` and `ui keys` type real keys.
+- **`ui keys` in background mode still sends real keys to Word**, with a
   `warning`: the `word` plugin has no `keys` hook. The same holds for the
   ribbon and backstage keys (`{Alt}f`, `{Esc}`). A ribbon tab switch and
   `ribbon click` keep the user's foreground unless they fall back to the
@@ -30,13 +35,18 @@ to Word.
 - **WPF lists are virtualized and trees collapsed.** Count with `ui count`,
   never with `ui find --all`.
 - **Every UIA query grows WINWORD**, and only a restart gives it back.
-- **`shot` copies the screen.** Run `ui activate` first; check `occluded`.
-  With `--no-live` it prints the window instead; check `capture` and `warning`.
-- **`ui click` with `--no-live` keeps the user's foreground.** It uses a
+- **`shot` prints the window in background mode**; check `capture` and
+  `warning`. With `--live` it copies the screen: run `ui activate` first and
+  check `occluded`.
+- **`ui click` in background mode keeps the user's foreground.** It uses a
   pattern, ExpandCollapse or LegacyIAccessible (a right-click: the UIA
   context menu); a `warning` (and `input: live`) means it fell back to the
   real pointer. A double-click, `--at`, `ui hover` and `ui activate` always
-  take the foreground, with that `warning`.
+  take the foreground, with that `warning`. With `--live`, `ui click` brings
+  Word to the front and clicks with the real pointer; `--mode invoke` stays
+  a pattern click.
+- **`ribbon click` JSON has no `input` key.** `clicked_via: mouse` means the
+  real pointer.
 - **`{PGDN}` and `ui scroll` do not scroll the document.** Scroll over COM.
 - **A disconnect during Word's `Quit` is success**, not a crash.
 - **Paths past MAX_PATH break Word.** Keep documents near the drive root.

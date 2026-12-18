@@ -3,7 +3,8 @@
 Live mode simulates a real user: real pointer and keys, and a screen copy of
 what the user sees. Background mode acts through UI Automation patterns and
 captures the window itself, so it does not move the user's pointer, send
-keystrokes or take the foreground.
+keystrokes or take the foreground. Background is the default: only `--live`,
+or a fallback that says so in a `warning`, uses the real pointer and keys.
 
 The switch is resolved once per command, in `commands.py`, and travels on
 `AppContext.live`. There is no module-level state here.
@@ -17,7 +18,7 @@ from . import fallback
 from .errors import PilotError
 from .registry import AppContext
 
-DEFAULT_LIVE = True
+DEFAULT_LIVE = False
 ENV_VAR = "PILOT_LIVE"
 
 _TRUE = ("1", "true", "yes")
@@ -49,7 +50,9 @@ def resolve_live(option: bool | None, env: str | None, profile: bool | None) -> 
 
 
 def is_live(ctx: AppContext | None) -> bool:
-    """No context counts as live: that is how every caller acted before."""
+    """No context counts as live: an internal caller with no command behind
+    it acts as it did before the switch. A command always has a context,
+    resolved with DEFAULT_LIVE (background)."""
     return ctx is None or getattr(ctx, "live", DEFAULT_LIVE)
 
 

@@ -40,6 +40,10 @@ uv run pytest -m word --app word -q          # smoke, on a real Word
 - The smoke run launches and kills Word. It needs a free Word (no other Word
   agent on the machine) and a document: `C:\pilot-gate\sample.docx`, or
   the path in `PILOT_TEST_DOC`.
+- The smoke runs in background mode, the default. A change to a live route
+  (real pointer or keys) runs it in live mode too: `$env:PILOT_LIVE = '1'`.
+  `--pilot-live` sets only the fixture context; the tests that call the CLI
+  in a subprocess read `PILOT_LIVE`.
 - On Linux the Word smoke run does not apply. Run the unit gate, ruff, and
   the live gate:
 

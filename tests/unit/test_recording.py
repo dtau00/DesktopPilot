@@ -1004,7 +1004,7 @@ def test_a_margin_grows_only_the_window(tmp_path, flags):
 
 def test_the_cli_error_carries_the_covering_windows(tmp_path, covered_start, monkeypatch):
     monkeypatch.setattr(recording, "videos_dir", lambda: tmp_path)
-    result = runner.invoke(app, [PLAIN_APP, "--no-shot", "record", "start", "c.mp4"])
+    result = runner.invoke(app, [PLAIN_APP, "--no-shot", "--live", "record", "start", "c.mp4"])
 
     assert result.exit_code == 1
     payload = json.loads(result.output)
@@ -1071,6 +1071,56 @@ def test_the_screen_and_a_grown_window_stay_gdigrab_in_background(
     assert result["capture"] == "gdigrab" and result["target"]["kind"] != "wgc"
     state = recording.read_state(recording.state_file("notepad"))
     assert state["capture"] == "gdigrab" and "gdigrab" in state["argv"]
+
+
+def live_inputs() -> list[str]:
+    from desktoppilot.core import fallback
+
+    return [e["detail"] for e in fallback.events("notepad") if e["kind"] == "live_input"]
+
+
+@pytest.mark.windows("the gdigrab supervisor's process creation flags")
+def test_a_grown_window_in_background_warns_that_it_took_the_foreground(
+    background, tmp_path, covered_start, monkeypatch
+):
+    monkeypatch.setattr(recording, "covering_windows", lambda rect, below, ignore: [])
+
+    result = recording.start(background, out=str(tmp_path / "m.mp4"), margin="10")
+
+    assert result["input"] == "live"
+    assert "record start" in result["warning"] and "--live" in result["warning"]
+    assert live_inputs() == ["record start"]
+
+
+@pytest.mark.windows("the gdigrab supervisor's process creation flags")
+@pytest.mark.parametrize(
+    "flags",
+    [{"full_screen": True}, {"region": "0,0,640,480"}, {}, {"follow": True}],
+    ids=["full-screen", "region", "wgc", "wgc-follow"],
+)
+def test_background_without_activation_has_no_input_and_no_warning(
+    background, tmp_path, covered_start, monkeypatch, flags
+):
+    monkeypatch.setattr(recording, "covering_windows", lambda rect, below, ignore: [])
+
+    result = recording.start(background, out=str(tmp_path / "b.mp4"), **flags)
+
+    assert "input" not in result and "warning" not in result
+    assert live_inputs() == []
+
+
+@pytest.mark.windows("the gdigrab supervisor's process creation flags")
+@pytest.mark.parametrize("margin", [None, "10"], ids=["window", "margin"])
+def test_a_live_window_is_live_input_without_a_warning(
+    ctx, tmp_path, covered_start, monkeypatch, margin
+):
+    ctx.live = True
+    monkeypatch.setattr(recording, "covering_windows", lambda rect, below, ignore: [])
+
+    result = recording.start(ctx, out=str(tmp_path / "l.mp4"), margin=margin)
+
+    assert result["input"] == "live" and "warning" not in result
+    assert live_inputs() == []
 
 
 @pytest.mark.windows("the gdigrab command line")
@@ -1386,7 +1436,7 @@ def notepad(request):
         pytest.skip(str(exc))
     from desktoppilot.core.pytest_plugin import app_context
 
-    pilot = app_context("notepad")
+    pilot = app_context("notepad", live=True)
     info = apps.launch(pilot)
     yield pilot
     if not info.get("adopted"):

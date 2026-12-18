@@ -271,8 +271,9 @@ def test_a_null_app_click_activates_the_controls_own_window(desktop_ctx, pointer
 
 
 def test_a_null_app_pattern_click_restores_only_a_minimized_window(desktop_ctx, monkeypatch):
+    """Live mode takes a pattern only for an element with no on-screen rect."""
     monkeypatch.setattr(ui.win32gui, "IsIconic", lambda hwnd: hwnd == 7)
-    control = OwnedControl(patterns=["Invoke"])
+    control = OwnedControl(patterns=["Invoke"], offscreen=True)
     assert ui.click(control, ctx=desktop_ctx) == "Invoke"
     assert control.window.calls == ["SetActive"]
 
@@ -1105,7 +1106,7 @@ def test_background_restores_a_minimized_window_without_the_foreground(real_inpu
 
 def test_live_mode_restores_a_minimized_window_with_set_active(real_input, monkeypatch):
     shown = _record_show(monkeypatch)
-    control = Expander(COLLAPSED, patterns=["Invoke"])
+    control = Expander(COLLAPSED, patterns=["Invoke"], offscreen=True)
     assert ui.click(control, ctx=app_ctx(True)) == "Invoke"
     assert shown == []
     assert control.window.calls == ["SetActive"]
@@ -1157,9 +1158,130 @@ def test_live_select_still_activates(real_input):
 def test_a_window_that_is_not_minimized_is_left_alone(live, real_input, monkeypatch):
     shown: list[tuple] = []
     monkeypatch.setattr(ui.win32gui, "ShowWindow", lambda hwnd, cmd: shown.append((hwnd, cmd)))
-    control = Expander(COLLAPSED, patterns=["Invoke"])
+    control = Expander(COLLAPSED, patterns=["Invoke"], offscreen=live)
     assert ui.click(control, ctx=app_ctx(live)) == "Invoke"
     assert shown == [] and control.window.calls == []
+
+
+# ------------------------------------------------------------- live click
+
+
+def test_live_auto_clicks_an_on_screen_invoke_button_with_the_pointer(real_input, pointer):
+    control = Expander(COLLAPSED, patterns=["Invoke", "LegacyIAccessible"])
+    assert ui.click(control, ctx=app_ctx(True)) == "mouse"
+    assert control.calls == []
+    assert real_input == ["activate"] and pointer == [(140, 215, "left", False)]
+
+
+def test_live_auto_without_activate_takes_no_foreground(real_input, pointer):
+    control = Expander(COLLAPSED, patterns=["Invoke"])
+    assert ui.click(control, ctx=app_ctx(True), activate=False) == "mouse"
+    assert real_input == [] and len(pointer) == 1
+
+
+@pytest.mark.parametrize(
+    ("patterns", "via"),
+    [(["Invoke", "LegacyIAccessible"], "Invoke"), (["LegacyIAccessible"], "LegacyIAccessible")],
+)
+def test_live_auto_uses_a_pattern_when_the_element_has_no_rect(patterns, via, real_input, pointer):
+    control = Expander(COLLAPSED, patterns=patterns, offscreen=True)
+    assert ui.click(control, ctx=app_ctx(True)) == via
+    assert control.calls == [via]
+    assert real_input == [] and pointer == []
+
+
+def test_live_auto_with_a_zero_size_element_uses_the_pattern(real_input, pointer):
+    control = Expander(COLLAPSED, patterns=["Toggle"], size=(0, 30))
+    assert ui.click(control, ctx=app_ctx(True)) == "Toggle"
+    assert pointer == []
+
+
+def test_live_auto_falls_back_to_the_pattern_when_the_pointer_fails(real_input, monkeypatch):
+    def refuse(x, y, button="left", double=False):
+        raise PilotError("the point is off the screen")
+
+    monkeypatch.setattr(ui, "click_point", refuse)
+    control = Expander(COLLAPSED, patterns=["Invoke"])
+    assert ui.click(control, ctx=app_ctx(True)) == "Invoke"
+
+
+def test_live_auto_with_nothing_to_act_on_fails(real_input, pointer):
+    with pytest.raises(PilotError, match="no way to click"):
+        ui.click(Expander(COLLAPSED, patterns=[], offscreen=True), ctx=app_ctx(True))
+    assert pointer == []
+
+
+def test_live_invoke_mode_still_uses_the_pattern(real_input, pointer):
+    control = Expander(COLLAPSED, patterns=["Invoke"])
+    assert ui.click(control, ctx=app_ctx(True), mode="invoke") == "Invoke"
+    assert control.calls == ["Invoke"] and pointer == [] and real_input == []
+
+
+def test_no_context_keeps_the_pattern_before_the_pointer(real_input, pointer):
+    control = Expander(COLLAPSED, patterns=["Invoke"])
+    assert ui.click(control) == "Invoke"
+    assert pointer == []
+
+
+# ---------------------------------------------------- select input marking
+
+
+@pytest.fixture
+def journal_dir(tmp_path, monkeypatch):
+    from desktoppilot.core import fallback, paths
+
+    monkeypatch.setattr(paths, "SESSION_DIR", tmp_path / "sessions")
+    return lambda: [e["kind"] for e in fallback.events("desktop")]
+
+
+def _select_item_of(monkeypatch, item) -> Expander:
+    monkeypatch.setattr(ui, "_find_item", lambda scope, name, **_: item)
+    monkeypatch.setattr(ui, "popup_roots", lambda deadline=None: [])
+    return Expander(COLLAPSED, patterns=["ExpandCollapse"])
+
+
+def test_background_select_of_an_item_with_no_pattern_warns_and_journals(
+    real_input, pointer, journal_dir, monkeypatch
+):
+    item = StubControl(patterns=[])
+    item.Name = "Two"
+    control = _select_item_of(monkeypatch, item)
+    result = ui.select_item(control, "Two", ctx=app_ctx(False), timeout=1)
+    assert result["via"] == "mouse" and result["input"] == "live"
+    assert "ui select" in result["warning"] and "--live" in result["warning"]
+    assert journal_dir() == ["live_input"]
+    assert len(pointer) == 1
+
+
+def test_background_select_of_an_item_by_pattern_is_background(
+    real_input, pointer, journal_dir, monkeypatch
+):
+    item = StubControl(patterns=["SelectionItem"])
+    item.Name = "Two"
+    control = _select_item_of(monkeypatch, item)
+    result = ui.select_item(control, "Two", ctx=app_ctx(False), timeout=1)
+    assert result["input"] == "background" and "warning" not in result
+    assert journal_dir() == [] and pointer == []
+
+
+def test_live_select_of_an_item_is_live_without_a_warning(
+    real_input, pointer, journal_dir, monkeypatch
+):
+    item = StubControl(patterns=["SelectionItem"])
+    item.Name = "Two"
+    control = _select_item_of(monkeypatch, item)
+    result = ui.select_item(control, "Two", ctx=app_ctx(True), timeout=1)
+    assert result["via"] == "mouse" and result["input"] == "live"
+    assert "warning" not in result and journal_dir() == []
+
+
+@pytest.mark.parametrize(("live", "marked"), [(False, "background"), (True, "live")])
+def test_select_without_an_item_marks_its_input(live, marked, real_input, journal_dir):
+    control = Expander(COLLAPSED, patterns=["SelectionItem"])
+    control.Name = "One"
+    result = ui.select_item(control, ctx=app_ctx(live))
+    assert result["input"] == marked and "warning" not in result
+    assert journal_dir() == []
 
 
 # ------------------------------------------------- background context menu

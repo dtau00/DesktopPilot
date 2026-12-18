@@ -9,8 +9,11 @@ recorded (Windows: crash, hang, .NET exception, WER; Linux: crash, OOM,
 apport report, core dump).
 
 ```
-pilot <app> <group> <command>
+pilot <app> [--live | --no-live] [--no-shot] <group> <command>
 ```
+
+The default is background (`--no-live`): no real pointer, keys or foreground.
+`--live` acts as a user, with the real pointer and keys.
 
 `<app>` is a profile (`notepad`, `code`, `desktop`) or a plugin (`word`,
 `vscode`, `chrome`, or one from another package). Every call names the app;
@@ -56,9 +59,13 @@ plugin and give the core only a general hook or option.
 - **Never answer Yes to Word's safe-mode prompt** (Windows). Safe mode
   disables every add-in. The plugin answers No for you.
 - **Never sleep.** Wait on a condition: `ui wait SEL [--gone]`.
-- **Never fight the pointer.** A run moves the mouse and takes the foreground,
-  on Linux too (XTest moves the real pointer). One agent drives a desktop at
-  a time.
+- **Never fight the pointer.** By default a run works in the background: it
+  does not move the mouse, send real keys or take the foreground. Only
+  `--live`, or a fallback that says so (`input: live` and a `warning`), moves
+  the pointer or takes the foreground, on Linux too (XTest moves the real
+  pointer). Use `--live` for a live user test, or to reproduce an issue that
+  needs real input (hover, focus, keyboard hooks, drag). One agent drives a
+  desktop at a time.
 - **Never log, check in or report customer document text.**
 - **Never edit `src` during a run you want to compare.** The install is
   editable, so the edit changes the tool under the run.
@@ -201,9 +208,13 @@ The core groups work for every app. A plugin that extends `word` also takes
 every `word` group; `vscode` takes every `code` group. `pilot desktop` is the null
 app: roots `desktop`, `win:NAME`, `focus`, `dialog`, and no `app` group.
 `pilot <app> --no-shot ...` turns off the failure screenshot.
-`pilot <app> --live ...` simulates a real user: the real pointer and keys,
-and a screen copy of what the user sees. `--no-live` works in the
-background, without the user's pointer and keyboard; `shot` and the failure
+`pilot <app> ...` works in the background by default (`--no-live`),
+without the user's pointer and keyboard. `pilot <app> --live ...`
+simulates a real user: the real pointer and keys, and a screen copy of what
+the user sees. With `--live`, `ui click SEL` (mode auto) brings the window
+to the front and clicks with the real pointer, as a user does; a pattern
+acts only when the element has no on-screen rect (`--mode invoke` stays
+patterns only). `ui type` and `ui keys` type real keys. In the background, `shot` and the failure
 screenshot print the target's own window (`shot` says `capture: window`), and
 the desktop or a blank print is a screen copy. `ui click SEL` un-minimizes
 without the foreground and tries ExpandCollapse and LegacyIAccessible after
@@ -218,11 +229,14 @@ writes through a writable Value (`via: Value`, `verified`), and
 neither they type the keys or use the clipboard, with that `warning`.
 `ui keys` gives the keys to the app's `keys` hooks first (`via`: the
 hook's route); with no hook that handles them it sends the real keys,
-with that `warning`. `ui select` un-minimizes without the foreground.
-`record start` on Windows copies the window's own
-pixels (`capture: wgc`; see Recording). The JSON of these commands says `input` (`background` or `live`). The order: the option,
+with that `warning`. `ui select` un-minimizes without the foreground; an
+`--item` with no usable pattern is clicked with the pointer, with that
+`warning`. `record start` on Windows copies the window's own
+pixels (`capture: wgc`; see Recording); with `--margin` (or on Linux) it
+brings the window to the front, with that `warning`. The JSON of these
+commands says `input` (`background` or `live`). The order: the option,
 then `PILOT_LIVE` (`1`/`0`, `true`/`false`, `yes`/`no`, any case), then
-the profile's `live`, then the default (live).
+the profile's `live`, then the default (background).
 `PILOT_<APP>_PID=N` (the profile name upper-cased, `-` as `_`:
 `PILOT_CHROME_PID`) binds the app to one instance: every command sees pid N
 and its descendants only, so `app status`, `app resize`, `app kill`, the
@@ -305,7 +319,8 @@ that a cover is meant.
   window is cut or padded to it. A window minimized meanwhile repeats its
   last frame; a closed window ends the recording, as with `--follow`.
   `--full-screen`, `--region` and `--margin` copy the screen in both modes
-  (`capture: gdigrab`).
+  (`capture: gdigrab`). `--margin` brings the window to the front, so in
+  background mode it adds `input: live` and a `warning`.
 - With `--live` the window is brought to the front and the **screen area
   under it at start** is recorded (`capture: gdigrab`, `target.rect`,
   `clipped` when cut to the screen), so a moved or resized window is not
@@ -399,7 +414,8 @@ are the vision model.
 4. **Look closer:** `shot --region X,Y,W,H` (pixels of the plain shot) with
    `--zoom` and `--grid STEP` (labels are screen coordinates). Screen =
    `origin + floor(image / scale)`. `occluded: true` means another window is
-   on top: `ui activate` first, or shoot with `--no-live` (`capture: window`).
+   on top: `ui activate` first, or shoot in background mode (the default,
+   not `--live`; `capture: window`).
 5. **`ui click --at X,Y` is the last step.** It clicks screen pixels and
    checks nothing; its JSON says `"fallback": "coordinates"`.
 
@@ -496,10 +512,11 @@ platform (`exe`, `window_class`, `args`, ...). See Plugins.
 
 - **Prefer patterns to the pointer.** GTK4 reports pointer coordinates that
   can be off; a pattern click (`--mode invoke`), `set-value` and `select` do
-  not use them.
+  not use them. With `--live`, `ui click` mode auto takes the pointer first:
+  pass `--mode invoke` there.
 - **AT-SPI cannot write a Chromium input.** `set-value` fails on a Chrome or
-  Electron text box: use `cdp set-value`, or `ui type` with the window in
-  front.
+  Electron text box: use `cdp set-value`, or `--live ui type` with the
+  window in front.
 - **Popups open only in the active window.** A menu, combo list or popover
   asked of a window in the background does not open: `ui activate` first.
 - **A menu left open in any app blocks every other popup.** It holds an X
@@ -549,7 +566,7 @@ or in another package (below).
 
 | file | holds |
 | --- | --- |
-| `profile.toml` | `exe`, `args`, `env`, `window_class`, `title_strip`, `dialog_classes`, `window_size` (DIPs), `ready_timeout`, `launch` (`fresh`/`adopt`), `dialogs` (`auto`/`explicit`), `depth`, `root_depth`, `extends`, `notes`, `platforms` (`windows`, `linux`; default both), `live` (`true`/`false`: the live switch, below the `--live` option and `PILOT_LIVE`); a `[windows]` or `[linux]` table replaces any of these keys on that platform; an `[options]` table holds the plugin's own settings (the core does not read them; a child merges its options over its parent's, key by key), e.g. `word`'s `pane_hosts` |
+| `profile.toml` | `exe`, `args`, `env`, `window_class`, `title_strip`, `dialog_classes`, `window_size` (DIPs), `ready_timeout`, `launch` (`fresh`/`adopt`), `dialogs` (`auto`/`explicit`), `depth`, `root_depth`, `extends`, `notes`, `platforms` (`windows`, `linux`; default both), `live` (`true`/`false`: the live switch, below the `--live` option and `PILOT_LIVE`; unset: background); a `[windows]` or `[linux]` table replaces any of these keys on that platform; an `[options]` table holds the plugin's own settings (the core does not read them; a child merges its options over its parent's, key by key), e.g. `word`'s `pane_hosts` |
 | `plugin.py` | `register(reg, profile)`: `reg.group`, `reg.root`, `reg.hook`, `reg.fixtures` |
 | `fixtures.py` | pytest fixtures, loaded with `--app` |
 | `NOTES.md` | agent notes: roots, lifecycle, traps |

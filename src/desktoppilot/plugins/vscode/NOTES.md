@@ -26,6 +26,12 @@ Selector root `codex` is the panel's web document:
 
 - **This is the user's live editor.** Nothing here kills, restarts, resizes
   or reloads VS Code. Never approve a Codex action; ask the user.
+- **Background is the default; `--live` acts as a user.** The core `ui`
+  commands do not take the foreground unless they fall back (`input: live`
+  and a `warning`). The `codex` and palette commands still bring the window
+  to the front and send real keys in both modes, with no `warning`. Pass
+  `--live` for a live user test, or to reproduce an issue that needs real
+  input: `ui click` then clicks with the real pointer.
 - **Two windows with a Codex panel is `Ambiguous`.** Every `codex` command
   takes `--window` (part of the title).
 - **`send` refuses an unsent draft** in the composer unless
@@ -51,7 +57,7 @@ in the same window with focus in its composer. The palette is typed into
 only after focus is proven to be in `quick-input-widget`, and panel keys
 (Esc, arrows, Ctrl+V) only when the focused element is inside the Codex
 frame (runtime-id walk). Clicks go through UIA patterns, or the pointer on
-the element's own rect.
+the element's own rect (with `--live`, most clicks take the pointer first).
 
 ## Which panel, which window
 

@@ -719,8 +719,10 @@ def start(
     window over the area refuses the start (Covered) unless `allow_covered`.
     In background mode a window (not grown by `margin`) is copied from its
     own pixels instead: no activation, no cover check, no terminal minimized.
+    A window that was brought to the front adds input "live" (+ a warning
+    and a `live_input` journal line in background mode).
     JSON: path, target, capture, fps, mic, pid, log, minimized_windows,
-    covering (null when not checked)."""
+    covering (null when not checked), input."""
     from . import policy  # policy imports fallback, which imports ui
 
     path = state_file(ctx.name)
@@ -771,7 +773,11 @@ def start(
             if covering and not allow_covered:
                 raise Covered(covered_message(covering), {"covering": covering})
         result = _start(ctx, target_file, target, ffmpeg, fps=fps, mic=mic, minimized=minimized)
-        return result | {"covering": covering}
+        result["covering"] = covering
+        if target["kind"] == "window" and not target.get("follow"):
+            # _target brought the window to the front.
+            return policy.note(ctx, "record start", result, "record start")
+        return result
     except Exception:
         restore(hidden)
         raise

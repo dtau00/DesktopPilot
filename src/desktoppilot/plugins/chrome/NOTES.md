@@ -32,7 +32,14 @@ Chrome's own UI, OS dialogs, or what `cdp` cannot do.
 - **The port has no authentication.** Anything running as the user can drive
   that Chrome while it is up.
 - **AT-SPI cannot write a Chromium input** (no EditableText): `ui set-value`
-  fails there. Use `cdp set-value`, or `ui type` with the window in front.
+  fails there. Use `cdp set-value`, or `--live ui type` with the window in
+  front.
+- **Background is the default; `--live` acts as a user.** A `ui` command
+  does not take the foreground unless it falls back (`input: live` and a
+  `warning`). Pass `--live` for a live user test, or to reproduce an issue
+  that needs real input: the window comes to the front, `ui click` uses the
+  real pointer, and `ui type` and `ui keys` type real keys. `cdp` is the
+  same in both modes.
 - **`cdp` acts on one target.** `--url` and `--title` (parts) and `--type`
   (default `page`) must name exactly one; two is `Ambiguous`, never a guess.
 - **A minimized window stalls `cdp` mouse input.** The hidden page answers
