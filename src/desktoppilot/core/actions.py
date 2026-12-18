@@ -64,10 +64,22 @@ def restore_app(ctx: AppContext | None, control=None) -> None:
     """Un-minimize, and nothing more. A UIA pattern acts on a window that is
     merely behind another one - measured: 0.54 s against 0.67 s for the same
     Invoke behind a full activate - but a MINIMIZED window has no toolbar to
-    act on, and the click then fails silently."""
+    act on, and the click then fails silently.
+
+    In background mode the window is shown without the foreground
+    (SW_SHOWNOACTIVATE), so the user's own window keeps the focus."""
+    from . import policy  # policy imports fallback, which imports ui
+
     window = _target_window(ctx, control)
-    if window is not None and win32gui.IsIconic(window.NativeWindowHandle):
+    if window is None:
+        return
+    hwnd = window.NativeWindowHandle
+    if not win32gui.IsIconic(hwnd):
+        return
+    if policy.is_live(ctx):
         window.SetActive(waitTime=0.05)
+    else:
+        win32gui.ShowWindow(hwnd, win32con.SW_SHOWNOACTIVATE)
 
 
 # Invoke / SelectionItem / Toggle say what they do; LegacyIAccessible is the
@@ -79,6 +91,26 @@ _STRONG_PATTERNS = (
     ("GetTogglePattern", lambda p: p.Toggle()),
 )
 _WEAK_PATTERNS = (("GetLegacyIAccessiblePattern", lambda p: p.DoDefaultAction()),)
+
+
+def _expand_or_collapse(pattern) -> None:
+    """Do what a click on an expander does: open it when closed, close it
+    when open. A leaf has nothing to open, so it counts as no pattern."""
+    state = pattern.ExpandCollapseState
+    if state == auto.ExpandCollapseState.LeafNode:
+        raise PilotError("the element is a leaf: there is nothing to expand")
+    if state == auto.ExpandCollapseState.Expanded:
+        pattern.Collapse(waitTime=0.05)
+    else:
+        pattern.Expand(waitTime=0.05)
+
+
+# Background mode has no pointer to try before LegacyIAccessible, so it
+# takes ExpandCollapse and then LegacyIAccessible before it falls back to it.
+_BACKGROUND_PATTERNS = (
+    ("GetExpandCollapsePattern", _expand_or_collapse),
+    *_WEAK_PATTERNS,
+)
 
 
 def _click_by_pattern(control, candidates, refused: list[Exception]) -> str | None:
@@ -219,6 +251,10 @@ def click(
     A right-click or a double-click has no pattern equivalent, so both always
     take the pointer.
 
+    In background mode (`ctx.live` False) auto also tries ExpandCollapse and
+    LegacyIAccessible before the pointer; the pointer is the last resort.
+    The route is in the return value: "mouse" means the real pointer.
+
     A disabled control is waited on for up to `timeout` seconds, then raises
     Disabled: the pointer "clicks" it without error and nothing happens.
     `refind` finds a stale element again. `allow_disabled` clicks it anyway."""
@@ -236,6 +272,8 @@ def click(
             ui.activate_app(ctx, control)
         return _click_with_pointer(control, button=button, double=double)
 
+    from . import policy  # policy imports fallback, which imports ui
+
     # A pattern route needs the window restored, not focused: SetFocus costs
     # time, steals the caret, and buys a pattern click nothing.
     if activate:
@@ -245,6 +283,20 @@ def click(
     how = _click_by_pattern(control, _STRONG_PATTERNS, refused)
     if how is not None:
         return how
+
+    if mode == "auto" and not policy.is_live(ctx):
+        how = _click_by_pattern(control, _BACKGROUND_PATTERNS, refused)
+        if how is not None:
+            return how
+        if activate:
+            ui.activate_app(ctx, control)
+        try:
+            return _click_with_pointer(control, button=button, double=double)
+        except PilotError as err:
+            raise PilotError(
+                f"no way to click this element (no usable pattern, no mouse target: {err})"
+                + _refusal(refused)
+            ) from err
 
     if mode == "invoke":
         how = _click_by_pattern(control, _WEAK_PATTERNS, refused)

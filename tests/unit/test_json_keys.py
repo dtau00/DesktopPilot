@@ -149,6 +149,38 @@ def test_ui_click_at(fake_app, monkeypatch):
     assert_contract(tree, ["ui", "click"], payload, keys)
 
 
+@pytest.mark.parametrize(
+    ("live", "mode", "via", "warned"),
+    [
+        ("--no-live", "auto", "Invoke", False),
+        ("--no-live", "auto", "ExpandCollapse", False),
+        ("--no-live", "auto", "mouse", True),
+        ("--no-live", "mouse", "mouse", False),
+        ("--live", "auto", "Invoke", False),
+        ("--live", "auto", "mouse", False),
+    ],
+)
+def test_ui_click(fake_app, monkeypatch, live, mode, via, warned):
+    """input says whether the click took the real pointer; only a background
+    click that fell back to it warns and writes a journal line."""
+    from desktoppilot.core import fallback
+
+    tree, _ = fake_app
+    monkeypatch.setattr(ui, "find", lambda *a, **k: object())
+    monkeypatch.setattr(ui, "describe", lambda control, **k: {"type": "Button"})
+    monkeypatch.setattr(ui, "click", lambda control, **k: via)
+    payload = call(tree, "--no-shot", live, "ui", "click", "Button:Go", "--mode", mode)
+    assert payload["via"] == via
+    expected = "live" if live == "--live" or via == "mouse" else "background"
+    assert payload["input"] == expected
+    assert ("warning" in payload) is warned
+    live_input = [e for e in fallback.events("fake") if e["kind"] == "live_input"]
+    assert len(live_input) == (1 if warned else 0)
+    assert via in documented(tree, "ui", "click")
+    keys = ["clicked", "via", "element", "input", *(["warning"] if warned else [])]
+    assert_contract(tree, ["ui", "click"], payload, keys)
+
+
 def test_ui_hover(fake_app, monkeypatch):
     tree, _ = fake_app
     done = {"x": 5, "y": 6, "via": "mouse", "held": True}
