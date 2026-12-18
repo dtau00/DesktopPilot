@@ -131,6 +131,8 @@ class AppContext:
     profile: Profile | None
     registry: Registry = field(default_factory=Registry)
     shot_on_failure: bool = True
+    # True: real pointer and keys. False: background (see core/policy.py).
+    live: bool = True
 
 
 def discover(reg: Registry, *, package: str = "desktoppilot.plugins") -> list[str]:

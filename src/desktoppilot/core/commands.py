@@ -10,12 +10,13 @@ cmd_app, cmd_ui, cmd_image, cmd_record and cmd_misc.
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any
 
 import typer
 
-from . import apps, fallback
+from . import apps, fallback, policy
 from .errors import PilotError
 from .profiles import Profile
 from .registry import AppContext, Registry
@@ -92,9 +93,29 @@ def build_app_cli(app_name: str, profile: Profile | None, reg: Registry) -> type
         no_shot: bool = typer.Option(
             False, "--no-shot", help="Do not screenshot the app when a call fails."
         ),
+        live: bool | None = typer.Option(
+            None,
+            "--live/--no-live",
+            help=(
+                "--live: real pointer and keys, and a screen copy, as a user would. "
+                "--no-live: background, without the user's pointer and keyboard. "
+                f"Default: env {policy.ENV_VAR} (1/0), else the profile's `live`."
+            ),
+        ),
     ):
+        try:
+            is_live = policy.resolve_live(
+                live, os.environ.get(policy.ENV_VAR), profile.live if profile else None
+            )
+        except PilotError as exc:
+            emit({"error": type(exc).__name__, "message": str(exc)})
+            raise typer.Exit(1) from exc
         ctx.obj = AppContext(
-            name=app_name, profile=profile, registry=reg, shot_on_failure=not no_shot
+            name=app_name,
+            profile=profile,
+            registry=reg,
+            shot_on_failure=not no_shot,
+            live=is_live,
         )
 
     if profile is not None:

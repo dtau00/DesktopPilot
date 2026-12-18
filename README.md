@@ -201,6 +201,11 @@ The core groups work for every app. A plugin that extends `word` also takes
 every `word` group; `vscode` takes every `code` group. `pilot desktop` is the null
 app: roots `desktop`, `win:NAME`, `focus`, `dialog`, and no `app` group.
 `pilot <app> --no-shot ...` turns off the failure screenshot.
+`pilot <app> --live ...` simulates a real user: the real pointer and keys,
+and a screen copy of what the user sees. `--no-live` works in the
+background, without the user's pointer and keyboard. The order: the option,
+then `PILOT_LIVE` (`1`/`0`, `true`/`false`, `yes`/`no`, any case), then
+the profile's `live`, then the default (live).
 `PILOT_<APP>_PID=N` (the profile name upper-cased, `-` as `_`:
 `PILOT_CHROME_PID`) binds the app to one instance: every command sees pid N
 and its descendants only, so `app status`, `app resize`, `app kill`, the
@@ -515,7 +520,7 @@ or in another package (below).
 
 | file | holds |
 | --- | --- |
-| `profile.toml` | `exe`, `args`, `env`, `window_class`, `title_strip`, `dialog_classes`, `window_size` (DIPs), `ready_timeout`, `launch` (`fresh`/`adopt`), `dialogs` (`auto`/`explicit`), `depth`, `root_depth`, `extends`, `notes`, `platforms` (`windows`, `linux`; default both); a `[windows]` or `[linux]` table replaces any of these keys on that platform; an `[options]` table holds the plugin's own settings (the core does not read them; a child merges its options over its parent's, key by key), e.g. `word`'s `pane_hosts` |
+| `profile.toml` | `exe`, `args`, `env`, `window_class`, `title_strip`, `dialog_classes`, `window_size` (DIPs), `ready_timeout`, `launch` (`fresh`/`adopt`), `dialogs` (`auto`/`explicit`), `depth`, `root_depth`, `extends`, `notes`, `platforms` (`windows`, `linux`; default both), `live` (`true`/`false`: the live switch, below the `--live` option and `PILOT_LIVE`); a `[windows]` or `[linux]` table replaces any of these keys on that platform; an `[options]` table holds the plugin's own settings (the core does not read them; a child merges its options over its parent's, key by key), e.g. `word`'s `pane_hosts` |
 | `plugin.py` | `register(reg, profile)`: `reg.group`, `reg.root`, `reg.hook`, `reg.fixtures` |
 | `fixtures.py` | pytest fixtures, loaded with `--app` |
 | `NOTES.md` | agent notes: roots, lifecycle, traps |
