@@ -218,7 +218,8 @@ writes through a writable Value (`via: Value`, `verified`), and
 neither they type the keys or use the clipboard, with that `warning`.
 `ui keys` gives the keys to the app's `keys` hooks first (`via`: the
 hook's route); with no hook that handles them it sends the real keys,
-with that `warning`. `record start` on Windows copies the window's own
+with that `warning`. `ui select` un-minimizes without the foreground.
+`record start` on Windows copies the window's own
 pixels (`capture: wgc`; see Recording). The JSON of these commands says `input` (`background` or `live`). The order: the option,
 then `PILOT_LIVE` (`1`/`0`, `true`/`false`, `yes`/`no`, any case), then
 the profile's `live`, then the default (live).

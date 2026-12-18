@@ -566,8 +566,16 @@ def select_item(
 
     A combo box or a collapsed group builds its list only once open, and the
     app often hangs that list in a SEPARATE window, so the item is looked for
-    in the control first and in the popup windows second."""
-    ui.activate_app(ctx, control)
+    in the control first and in the popup windows second.
+
+    In background mode (`ctx.live` False) the window is only restored, as
+    for a pattern click, so the user's window keeps the foreground."""
+    from . import policy  # policy imports fallback, which imports ui
+
+    if policy.is_live(ctx):
+        ui.activate_app(ctx, control)
+    else:
+        ui.restore_app(ctx, control)
     if item is None:
         pattern = ui._pattern(control, "GetSelectionItemPattern")
         if pattern is None:
