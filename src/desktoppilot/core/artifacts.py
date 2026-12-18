@@ -43,7 +43,7 @@ def capture(name: str, ctx: AppContext, *, directory: Path | str = DEFAULT_DIR) 
         except Exception as exc:  # noqa: BLE001 - evidence gathering never fails a run
             problems[key] = str(exc)
 
-    attempt("screenshot", lambda: ui.screenshot(_window(ctx), target / "window.png"))
+    attempt("screenshot", lambda: ui.screenshot(_window(ctx), target / "window.png", ctx))
     attempt("state", lambda: _write_json(target / "state.json", state_mod.snapshot(ctx)))
     attempt(
         "tree",

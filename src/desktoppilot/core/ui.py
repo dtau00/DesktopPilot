@@ -53,9 +53,11 @@ from .capture import (
     _top_level_handle,
     capture_origin,
     capture_rect,
+    is_desktop,
     is_minimized,
     is_occluded,
     screenshot,
+    window_capture,
     window_image,
     window_origin,
 )

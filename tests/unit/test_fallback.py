@@ -38,7 +38,7 @@ def stub_window(monkeypatch):
     """A main window that screenshots to a real file."""
     shots: list[str] = []
 
-    def screenshot(control, path):
+    def screenshot(control, path, ctx=None):
         from pathlib import Path
 
         target = Path(path)
@@ -106,7 +106,9 @@ def test_no_shot_turns_the_rule_off(stub_window, failing_find):
 def test_a_screenshot_that_fails_never_masks_the_original_error(monkeypatch, failing_find):
     monkeypatch.setattr(ui, "main_window", lambda ctx, timeout=15.0: object())
     monkeypatch.setattr(
-        ui, "screenshot", lambda control, path: (_ for _ in ()).throw(PilotError("no display"))
+        ui,
+        "screenshot",
+        lambda control, path, ctx=None: (_ for _ in ()).throw(PilotError("no display")),
     )
 
     result = invoke(PLAIN_APP, "ui", "click", MISSING)
@@ -194,6 +196,9 @@ def test_a_click_with_neither_a_selector_nor_a_point_is_refused():
 # ------------------------------------------------------------------- shot
 
 
+DESKTOP = object()
+
+
 @pytest.fixture
 def stub_screen(monkeypatch):
     """A window at (100, 50), 400x300, on a 1920x1080 screen; the capture is a
@@ -206,7 +211,10 @@ def stub_screen(monkeypatch):
         grabs.append((left, top, width, height))
         return Image.new("RGB", (width, height), (128, 128, 128))
 
-    monkeypatch.setattr(ui, "find", lambda selector, ctx, **kwargs: object())
+    monkeypatch.setattr(
+        ui, "find", lambda selector, ctx, **kwargs: DESKTOP if selector == "desktop" else object()
+    )
+    monkeypatch.setattr(ui, "is_desktop", lambda control: control is DESKTOP)
     monkeypatch.setattr(ui, "capture_origin", lambda control: (100, 50, 400, 300))
     monkeypatch.setattr(ui, "virtual_screen_rect", lambda: (0, 0, 1920, 1080))
     monkeypatch.setattr(ui, "capture_rect", capture_rect)
@@ -232,6 +240,7 @@ def test_a_plain_shot_is_the_whole_window_at_scale_1(stub_screen, tmp_path):
         "resample": "none",
         "clipped": False,
         "occluded": False,
+        "capture": "screen",
         "grid": None,
     }
     assert stub_screen == [(100, 50, 400, 300)]
@@ -291,6 +300,187 @@ def test_an_occluded_region_says_so(stub_screen, monkeypatch, tmp_path):
 
     assert json.loads(result.output)["occluded"] is True
     assert seen == [(100, 50, 40, 30)]
+
+
+# ------------------------------------------------------ shot in background
+
+
+def window_print(width: int = 400, height: int = 300):
+    """A window print of `width` x `height`: a horizontal ramp, so a crop at
+    the wrong place has other pixels."""
+    from PIL import Image
+
+    image = Image.new("RGB", (width, height))
+    image.putdata([(x % 256, y % 256, 200) for y in range(height) for x in range(width)])
+    return image
+
+
+@pytest.fixture
+def stub_window_print(stub_screen, monkeypatch):
+    """`stub_screen`, and a window print of the same window at (100, 50)."""
+    prints: list[object] = []
+
+    def window_image(control):
+        prints.append(control)
+        return window_print(), (100, 50)
+
+    monkeypatch.setattr(ui, "window_image", window_image)
+    return prints
+
+
+def test_a_live_shot_is_a_screen_copy(stub_window_print, stub_screen, tmp_path):
+    result = invoke(PLAIN_APP, "--live", "shot", str(tmp_path / "live.png"))
+
+    payload = json.loads(result.output)
+    assert payload["capture"] == "screen" and "warning" not in payload
+    assert payload["origin"] == [100, 50] and payload["size"] == [400, 300]
+    assert stub_screen == [(100, 50, 400, 300)] and stub_window_print == []
+
+
+def test_a_background_shot_prints_the_window(stub_window_print, stub_screen, monkeypatch, tmp_path):
+    from PIL import Image
+
+    monkeypatch.setattr(ui, "is_occluded", lambda control, rect: True)
+    target = tmp_path / "bg.png"
+    result = invoke(PLAIN_APP, "--no-live", "shot", str(target))
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["capture"] == "window" and payload["occluded"] is False
+    assert "warning" not in payload
+    assert payload["origin"] == [100, 50] and payload["size"] == [400, 300]
+    assert stub_screen == [] and len(stub_window_print) == 1
+    assert Image.open(target).tobytes() == window_print().tobytes()
+
+
+def test_a_background_desktop_shot_stays_a_screen_copy(stub_window_print, stub_screen, tmp_path):
+    result = invoke(
+        PLAIN_APP, "--no-live", "shot", str(tmp_path / "d.png"), "--selector", "desktop"
+    )
+
+    assert result.exit_code == 0, result.output
+    assert json.loads(result.output)["capture"] == "screen"
+    assert stub_window_print == [] and stub_screen == [(100, 50, 400, 300)]
+
+
+def test_a_blank_window_print_falls_back_to_a_screen_copy(stub_screen, monkeypatch, tmp_path):
+    from desktoppilot.core.capture import BLANK_IMAGE
+
+    def blank(control):
+        raise PilotError(BLANK_IMAGE)
+
+    monkeypatch.setattr(ui, "window_image", blank)
+    result = invoke(PLAIN_APP, "--no-live", "shot", str(tmp_path / "b.png"))
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["capture"] == "screen"
+    assert BLANK_IMAGE in payload["warning"] and "screen copy" in payload["warning"]
+    assert stub_screen == [(100, 50, 400, 300)]
+
+
+def test_no_window_only_copy_on_the_platform_is_a_screen_copy(stub_screen, monkeypatch, tmp_path):
+    monkeypatch.setattr(ui, "window_image", lambda control: None)
+    result = invoke(PLAIN_APP, "--no-live", "shot", str(tmp_path / "n.png"))
+
+    payload = json.loads(result.output)
+    assert payload["capture"] == "screen" and "warning" not in payload
+    assert stub_screen == [(100, 50, 400, 300)]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        [],
+        ["--region", "10,20,100,50"],
+        ["--region", "10,20,100,50", "--zoom", "3", "--grid", "20"],
+        ["--region", "350,250,100,100"],
+        ["--zoom", "2", "--grid", "50"],
+    ],
+)
+def test_region_zoom_and_grid_plan_the_same_in_both_routes(
+    stub_window_print, stub_screen, options, tmp_path
+):
+    from PIL import Image
+
+    live = json.loads(invoke(PLAIN_APP, "--live", "shot", str(tmp_path / "l.png"), *options).output)
+    background = json.loads(
+        invoke(PLAIN_APP, "--no-live", "shot", str(tmp_path / "w.png"), *options).output
+    )
+
+    keys = ["origin", "size", "scale", "image_size", "resample", "clipped", "grid"]
+    assert {k: live[k] for k in keys} == {k: background[k] for k in keys}
+    assert (live["capture"], background["capture"]) == ("screen", "window")
+    assert stub_screen == [(*live["origin"], *live["size"])]
+    # The window print is cut where the screen copy was taken.
+    left, top = live["origin"][0] - 100, live["origin"][1] - 50
+    width, height = live["size"]
+    expected = window_print().crop((left, top, left + width, top + height))
+    assert Image.open(tmp_path / "w.png").size == tuple(background["image_size"])
+    if background["scale"] == 1.0 and background["grid"] is None:
+        assert Image.open(tmp_path / "w.png").tobytes() == expected.tobytes()
+
+
+class PrintableWindow:
+    """A main window whose own screenshot writes a 7x5 file."""
+
+    def CaptureToImage(self, path):  # noqa: N802 - the uiautomation name
+        from PIL import Image
+
+        Image.new("RGB", (7, 5)).save(path)
+        return True
+
+
+@pytest.fixture
+def background_failure(monkeypatch, failing_find):
+    """A failing `ui click`: its main window prints as 400x300 in background."""
+    from desktoppilot.core import capture
+
+    monkeypatch.setattr(capture, "WINDOWS", True)
+    monkeypatch.setattr(ui, "main_window", lambda ctx, timeout=15.0: PrintableWindow())
+    monkeypatch.setattr(ui, "is_desktop", lambda control: False)
+    monkeypatch.setattr(ui, "window_image", lambda control: (window_print(), (100, 50)))
+
+
+def test_a_background_failure_screenshot_prints_the_window(background_failure):
+    from PIL import Image
+
+    payload = json.loads(invoke(PLAIN_APP, "--no-live", "ui", "click", MISSING).output)
+
+    assert Image.open(payload["screenshot"]).size == (400, 300)
+
+
+def test_a_live_failure_screenshot_is_a_screen_copy(background_failure):
+    from PIL import Image
+
+    payload = json.loads(invoke(PLAIN_APP, "--live", "ui", "click", MISSING).output)
+
+    assert Image.open(payload["screenshot"]).size == (7, 5)
+
+
+def test_a_blank_background_failure_screenshot_falls_back(background_failure, monkeypatch):
+    from PIL import Image
+
+    def blank(control):
+        raise PilotError("window capture returned a blank image")
+
+    monkeypatch.setattr(ui, "window_image", blank)
+    payload = json.loads(invoke(PLAIN_APP, "--no-live", "ui", "click", MISSING).output)
+
+    assert payload["message"] == "no element matched"
+    assert Image.open(payload["screenshot"]).size == (7, 5)
+
+
+def test_the_desktop_is_found_by_its_window_handle(monkeypatch):
+    from types import SimpleNamespace
+
+    from desktoppilot.core import capture
+
+    monkeypatch.setattr(capture.win32gui, "GetDesktopWindow", lambda: 65552)
+
+    assert capture.is_desktop(SimpleNamespace(NativeWindowHandle=65552)) is True
+    assert capture.is_desktop(SimpleNamespace(NativeWindowHandle=4242)) is False
+    assert capture.is_desktop(SimpleNamespace(NativeWindowHandle=0)) is False
 
 
 # ------------------------------------------------------------------ reporting

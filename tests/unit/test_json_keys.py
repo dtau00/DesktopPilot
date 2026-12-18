@@ -242,7 +242,7 @@ def test_capture(fake_app, monkeypatch, tmp_path):
 
     tree, _ = fake_app
 
-    def screenshot(control, path):
+    def screenshot(control, path, ctx=None):
         path.write_bytes(b"png")
         return path
 
@@ -524,3 +524,32 @@ def test_desktop_shot_takes_the_desktop(monkeypatch):
     desktop = commands.build_app_cli("desktop", None, Registry())
     runner.invoke(desktop, ["--no-shot", "shot"])
     assert seen == ["desktop"]
+
+
+@pytest.mark.parametrize("printed", [True, False])
+def test_shot(fake_app, monkeypatch, tmp_path, printed):
+    """A window print, and a window print that fell back to a screen copy."""
+    from PIL import Image
+
+    from desktoppilot.core.errors import PilotError
+
+    tree, _ = fake_app
+
+    def window_image(control):
+        if not printed:
+            raise PilotError("window capture returned a blank image")
+        return Image.new("RGB", (40, 30), (1, 2, 3)), (10, 20)
+
+    monkeypatch.setattr(ui, "find", lambda *a, **k: object())
+    monkeypatch.setattr(ui, "is_minimized", lambda control: False)
+    monkeypatch.setattr(ui, "is_desktop", lambda control: False)
+    monkeypatch.setattr(ui, "window_image", window_image)
+    monkeypatch.setattr(ui, "capture_origin", lambda control: (10, 20, 40, 30))
+    monkeypatch.setattr(ui, "virtual_screen_rect", lambda: (0, 0, 1920, 1080))
+    monkeypatch.setattr(ui, "capture_rect", lambda x, y, w, h: Image.new("RGB", (w, h)))
+    monkeypatch.setattr(ui, "is_occluded", lambda control, rect: False)
+    payload = call(tree, "--no-live", "shot", str(tmp_path / "s.png"))
+    assert payload["capture"] == ("window" if printed else "screen")
+    keys = ["path", "origin", "size", "scale", "image_size", "resample", "clipped"]
+    keys += ["occluded", "capture", "grid", *([] if printed else ["warning"])]
+    assert_contract(tree, ["shot"], payload, keys)
