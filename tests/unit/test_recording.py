@@ -468,6 +468,7 @@ def test_stop_reports_what_the_finished_file_holds(ctx, tmp_path, monkeypatch):
             "path": str(out),
             "exit_code": 0,
             "target": WINDOW,
+            "capture": "gdigrab",
             "started": started,
             "stopped": started + 5,
             "mic": "Mic (USB)",
@@ -487,6 +488,7 @@ def test_stop_reports_what_the_finished_file_holds(ctx, tmp_path, monkeypatch):
         "video": probed["video"],
         "audio": probed["audio"] | {"device": "Mic (USB)"},
         "target": WINDOW,
+        "capture": "gdigrab",
         "started": "2026-10-05T14:30:12",
         "stopped": "2026-10-05T14:30:17",
         "exit_code": 0,
@@ -857,14 +859,15 @@ def covered_start(monkeypatch, fake_start):
     window = {"kind": "window", "hwnd": 42, "title": "Notepad", "rect": [0, 0, 990, 795]}
     real_target = recording._target
 
-    def target(main, full_screen, region, follow, margin=None):
-        if full_screen or region:
-            return real_target(main, full_screen, region, follow)
+    def target(main, full_screen, region, follow, margin=None, *, own_pixels=False):
+        if full_screen or region or own_pixels:
+            return real_target(main, full_screen, region, follow, own_pixels=own_pixels)
         return dict(window, clipped=False)
 
     monkeypatch.setattr(recording, "_main_window", lambda ctx: object())
     monkeypatch.setattr(recording, "_region_owner", lambda ctx: object())
     monkeypatch.setattr(recording.ui, "_top_level_handle", lambda window: 42)
+    monkeypatch.setattr(recording.win32gui, "GetWindowText", lambda hwnd: "Notepad")
     monkeypatch.setattr(recording, "_target", target)
     monkeypatch.setattr(recording, "covering_windows", lambda rect, below, ignore: [COVER])
     return fake_start
@@ -1008,6 +1011,262 @@ def test_the_cli_error_carries_the_covering_windows(tmp_path, covered_start, mon
     assert payload["error"] == "Covered"
     assert payload["details"] == {"covering": [COVER]}
     assert "--allow-covered" in payload["message"]
+
+
+# ------------------------------------------------- background (own pixels)
+
+
+@pytest.fixture
+def background(ctx):
+    ctx.live = False
+    return ctx
+
+
+@pytest.fixture
+def no_activate(monkeypatch):
+    def activate(window):
+        raise AssertionError("background recording activated the window")
+
+    monkeypatch.setattr(recording.ui, "activate", activate)
+
+
+@pytest.mark.windows("Windows.Graphics.Capture")
+@pytest.mark.parametrize("follow", [False, True])
+def test_a_covered_window_in_background_records_its_own_pixels(
+    background, tmp_path, covered_start, consoles, no_activate, monkeypatch, follow
+):
+    consoles.append(7)
+    monkeypatch.setattr(recording, "console_windows", lambda exclude: pytest.fail("minimized"))
+
+    result = recording.start(background, out=str(tmp_path / "w.mp4"), follow=follow)
+
+    assert result["target"] == {"kind": "wgc", "hwnd": 42, "title": "Notepad"}
+    assert result["capture"] == "wgc"
+    assert result["covering"] is None and result["minimized_windows"] == []
+    state = recording.read_state(recording.state_file("notepad"))
+    assert state["capture"] == "wgc" and state["argv"] is None
+    assert state["ffmpeg"] == "ffmpeg.exe"
+
+
+@pytest.mark.windows("the console windows record minimizes (win32console)")
+def test_a_covered_window_in_live_mode_still_refuses_the_start(ctx, tmp_path, covered_start):
+    ctx.live = True
+    with pytest.raises(Covered):
+        recording.start(ctx, out=str(tmp_path / "c.mp4"))
+
+
+@pytest.mark.windows("the gdigrab supervisor's process creation flags")
+@pytest.mark.parametrize(
+    "flags",
+    [{"full_screen": True}, {"region": "0,0,640,480"}, {"margin": "10"}],
+    ids=["full-screen", "region", "margin"],
+)
+def test_the_screen_and_a_grown_window_stay_gdigrab_in_background(
+    background, tmp_path, covered_start, monkeypatch, flags
+):
+    monkeypatch.setattr(recording, "covering_windows", lambda rect, below, ignore: [])
+
+    result = recording.start(background, out=str(tmp_path / "s.mp4"), **flags)
+
+    assert result["capture"] == "gdigrab" and result["target"]["kind"] != "wgc"
+    state = recording.read_state(recording.state_file("notepad"))
+    assert state["capture"] == "gdigrab" and "gdigrab" in state["argv"]
+
+
+@pytest.mark.windows("the gdigrab command line")
+def test_live_mode_records_the_window_through_gdigrab_as_before(
+    ctx, tmp_path, covered_start, monkeypatch
+):
+    ctx.live = True
+    monkeypatch.setattr(recording, "covering_windows", lambda rect, below, ignore: [])
+    window = {"kind": "window", "hwnd": 42, "title": "Notepad", "rect": [0, 0, 990, 795]}
+
+    result = recording.start(ctx, out=str(tmp_path / "l.mp4"))
+
+    assert result["capture"] == "gdigrab"
+    assert result["target"] == dict(window, clipped=False)
+    state = recording.read_state(recording.state_file("notepad"))
+    out = str(tmp_path / "l.mp4")
+    assert state["argv"] == argv(dict(window, clipped=False))[:-1] + [out]
+
+
+def test_the_wgc_target_takes_no_rect_and_no_activation(monkeypatch, no_activate):
+    monkeypatch.setattr(recording.ui, "_top_level_handle", lambda window: 42)
+    monkeypatch.setattr(recording.win32gui, "GetWindowText", lambda hwnd: "Doc")
+    monkeypatch.setattr(recording.ui, "capture_origin", lambda window: pytest.fail("rect read"))
+
+    target = recording._target(object(), False, None, False, own_pixels=True)
+
+    assert target == {"kind": "wgc", "hwnd": 42, "title": "Doc"}
+    assert recording.describe(target) == "window 'Doc' wgc"
+    assert recording.capture_of(target) == "wgc"
+
+
+def test_the_capture_of_a_screen_target_is_the_platform_grab():
+    expected = "gdigrab" if recording.WINDOWS else "x11grab"
+    for target in (WINDOW, FOLLOW, SCREEN, REGION):
+        assert recording.capture_of(target) == expected
+
+
+class FakeFrames:
+    """A FrameSource of 4x2 frames: frame i is bytes of value i. `close_after`
+    marks the window closed after that many frames; `fail` fails start()."""
+
+    fail: Exception | None = None
+    close_after: int | None = None
+    made: list[FakeFrames] = []
+
+    def __init__(self, hwnd, fps):
+        self.hwnd, self.fps = hwnd, fps
+        self.width = self.height = 0
+        self.closed = False
+        self.stopped = False
+        FakeFrames.made.append(self)
+
+    def start(self):
+        if self.fail:
+            raise self.fail
+        self.width, self.height = 4, 2
+        return self
+
+    def frames(self):
+        i = 0
+        while not self.stopped:
+            if self.close_after is not None and i >= self.close_after:
+                self.closed = True
+            yield bytes([i % 256]) * (self.width * self.height * 4)
+            i += 1
+
+    def stop(self):
+        self.stopped = True
+
+
+class FakeStdin:
+    def __init__(self, on_write):
+        self.frames: list[bytes] = []
+        self.closed = False
+        self.on_write = on_write
+
+    def write(self, data):
+        if self.closed:
+            raise OSError("closed")
+        self.frames.append(data)
+        self.on_write(len(self.frames))
+
+    def flush(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+class FakeFfmpeg:
+    """ffmpeg on a pipe: it ends (code 0) once its stdin is closed."""
+
+    made: list[FakeFfmpeg] = []
+    on_write = staticmethod(lambda count: None)
+
+    def __init__(self, argv, **kwargs):
+        self.argv = argv
+        self.pid = 5151
+        self.stdin = FakeStdin(FakeFfmpeg.on_write)
+        self.returncode = None
+        FakeFfmpeg.made.append(self)
+
+    def poll(self):
+        return 0 if self.stdin.closed else None
+
+    def wait(self, timeout=None):
+        self.returncode = self.poll()
+        return self.returncode
+
+
+@pytest.fixture
+def frames_supervisor(monkeypatch, tmp_path):
+    """A state file as `start` writes it for a "wgc" target, with the
+    capture and ffmpeg faked."""
+    FakeFrames.fail, FakeFrames.close_after, FakeFrames.made = None, None, []
+    FakeFfmpeg.made, FakeFfmpeg.on_write = [], staticmethod(lambda count: None)
+    monkeypatch.setattr(recording.wgc, "FrameSource", FakeFrames)
+    monkeypatch.setattr(recording.subprocess, "Popen", FakeFfmpeg)
+    path = recording.state_file("notepad")
+    state = {
+        "app": "notepad",
+        "pid": None,
+        "path": str(tmp_path / "w.mp4"),
+        "log": str(tmp_path / "w.log"),
+        "requested": time.time(),
+        "target": {"kind": "wgc", "hwnd": 42, "title": "Doc"},
+        "capture": "wgc",
+        "fps": 30,
+        "mic": None,
+        "ffmpeg": "ffmpeg.exe",
+        "argv": None,
+        "minimized": [],
+    }
+    recording.write_state(path, state)
+    return path
+
+
+def test_the_supervisor_writes_the_frames_and_closes_stdin_on_stop(frames_supervisor):
+    path = frames_supervisor
+    FakeFfmpeg.on_write = staticmethod(
+        lambda count: count == 5 and recording.stop_file(path).touch()
+    )
+
+    assert recording.supervise(path) == 0
+
+    ffmpeg = FakeFfmpeg.made[0]
+    assert len(ffmpeg.stdin.frames) == 5
+    assert all(len(frame) == 4 * 2 * 4 for frame in ffmpeg.stdin.frames)
+    assert b"q\n" not in ffmpeg.stdin.frames
+    assert ffmpeg.stdin.closed and FakeFrames.made[0].stopped
+    assert ffmpeg.argv == argv({"kind": "wgc", "width": 4, "height": 2})[:-1] + [
+        str(path.parent.parent / "w.mp4")
+    ]
+    state = recording.read_state(path)
+    assert state["target"] == {"kind": "wgc", "hwnd": 42, "title": "Doc", "width": 4, "height": 2}
+    assert state["argv"] == ffmpeg.argv and state["pid"] == 5151
+    assert state["exit_code"] == 0 and "error" not in state
+    assert not recording.stop_file(path).exists()
+
+
+def test_a_closed_window_ends_the_recording_cleanly(frames_supervisor):
+    FakeFrames.close_after = 3
+
+    assert recording.supervise(frames_supervisor) == 0
+
+    ffmpeg = FakeFfmpeg.made[0]
+    assert len(ffmpeg.stdin.frames) == 3 and ffmpeg.stdin.closed
+    assert recording.read_state(frames_supervisor)["exit_code"] == 0
+
+
+@pytest.mark.parametrize(
+    "error",
+    [PilotError("timed out waiting for a first frame of window 0x2a"), OSError("bad window")],
+    ids=["no-first-frame", "package-error"],
+)
+def test_a_capture_that_does_not_start_is_an_error_start_reports(frames_supervisor, error):
+    FakeFrames.fail = error
+
+    assert recording.supervise(frames_supervisor) == 1
+
+    assert FakeFfmpeg.made == []
+    state = recording.read_state(frames_supervisor)
+    assert state["exit_code"] == -1
+    assert state["error"] == f"the window capture did not start: {error}"
+    assert recording._failed(state, Path(state["log"])) == state["error"]
+    assert state["error"] in Path(state["log"]).read_text(encoding="utf-8")
+
+
+def test_a_broken_pipe_ends_the_pump():
+    class Broken:
+        def write(self, data):
+            raise BrokenPipeError
+
+    FakeFrames.fail = None
+    source = FakeFrames(1, 30).start()
+    assert recording.pump(source, Broken(), lambda: False) == 0
 
 
 # ------------------------------------------------------------------ output
