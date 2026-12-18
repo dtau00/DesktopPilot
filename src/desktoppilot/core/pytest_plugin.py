@@ -70,7 +70,7 @@ def pytest_addoption(parser):
         dest="pilot_live",
         default=None,
         help="Real pointer and keys, and a screen copy, as a user would. "
-        f"Default: env {policy.ENV_VAR} (1/0), else the profile's `live`.",
+        f"Default: env {policy.ENV_VAR} (1/0), else the profile's `live`, else background.",
     )
     group.addoption(
         "--pilot-no-live",

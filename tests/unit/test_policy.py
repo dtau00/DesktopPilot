@@ -183,8 +183,33 @@ def live_of(result) -> bool:
     return json.loads(result.output)["live"]
 
 
-def test_cli_nothing_set_is_live():
-    assert live_of(peek(None)) is True
+def test_the_default_is_background():
+    assert policy.DEFAULT_LIVE is False
+
+
+@pytest.mark.parametrize("profile", [None, Profile(name="widget")])
+def test_cli_nothing_set_is_background(profile):
+    assert live_of(peek(profile)) is False
+
+
+@pytest.mark.parametrize("option", ["--live", "--no-live"])
+def test_cli_option_alone_sets_the_switch(option):
+    assert live_of(peek(None, option)) is (option == "--live")
+
+
+@pytest.mark.parametrize(("env", "expected"), [("1", True), ("0", False), ("", False)])
+def test_cli_env_alone_sets_the_switch(monkeypatch, env, expected):
+    monkeypatch.setenv(policy.ENV_VAR, env)
+    assert live_of(peek(None)) is expected
+
+
+def test_cli_profile_live_true_is_live():
+    assert live_of(peek(Profile(name="widget", live=True))) is True
+
+
+def test_a_loaded_profile_with_live_true_is_live(tmp_path, monkeypatch):
+    _plugin_profile(tmp_path, monkeypatch, "widget", 'exe = ["w.exe"]\nlive = true\n')
+    assert live_of(peek(profiles.load("widget"))) is True
 
 
 def test_cli_option_beats_env_and_profile(monkeypatch):

@@ -375,8 +375,11 @@ def test_record_start_status_stop(fake_app, monkeypatch, tmp_path, live, capture
 
     payload = call(tree, "--no-shot", live, "record", "start", "r.mp4")
     assert payload["capture"] == capture
+    # The live window is brought to the front: that is real input.
+    assert payload.get("input") == ("live" if live == "--live" else None)
     keys = ["path", "target", "capture", "fps", "mic", "pid", "log", "minimized_windows"]
-    assert_contract(tree, ["record", "start"], payload, [*keys, "covering"])
+    keys += ["covering", *(["input"] if live == "--live" else [])]
+    assert_contract(tree, ["record", "start"], payload, keys)
 
     monkeypatch.setattr(recording, "_alive", lambda pid, started=None: True)
     payload = call(tree, "record", "status")
@@ -683,13 +686,41 @@ class FakeRadio:
 
 def test_ui_select_without_an_item(fake_app, monkeypatch):
     tree, _ = fake_app
+    monkeypatch.setattr(ui, "restore_app", lambda *a, **k: None)
     radio = FakeRadio()
     monkeypatch.setattr(ui, "find", lambda *a, **k: radio)
     monkeypatch.setattr(ui, "activate_app", lambda *a, **k: None)
     monkeypatch.setattr(ui, "describe", lambda control, **k: {"name": control.Name})
     payload = call(tree, "--no-shot", "ui", "select", "app//MenuItem")
     assert radio.selected and payload["selected"] == "Large"
-    keys = ["selected", "expanded", "via", "element"]
+    keys = ["selected", "expanded", "via", "input", "element"]
+    assert_contract(tree, ["ui", "select"], payload, keys)
+
+
+@pytest.mark.parametrize(
+    ("live", "via", "warned"),
+    [("--no-live", "mouse", True), ("--no-live", "Invoke", False), ("--live", "mouse", False)],
+)
+def test_ui_select_an_item(fake_app, monkeypatch, live, via, warned):
+    """An item picked with the pointer in background mode warns and writes a
+    journal line; a pattern pick, or live mode, does not."""
+    tree, _ = fake_app
+
+    class Item:
+        Name = "Two"
+
+    monkeypatch.setattr(ui, "find", lambda *a, **k: object())
+    monkeypatch.setattr(ui, "restore_app", lambda *a, **k: None)
+    monkeypatch.setattr(ui, "activate_app", lambda *a, **k: None)
+    monkeypatch.setattr(ui, "_find_item", lambda scope, name, **k: Item())
+    monkeypatch.setattr(ui, "popup_roots", lambda deadline=None: [])
+    monkeypatch.setattr(ui, "click", lambda target, **k: via)
+    payload = call(tree, "--no-shot", live, "ui", "select", "app//ComboBox", "--item", "Two")
+    assert payload["via"] == via
+    assert payload["input"] == ("background" if via == "Invoke" else "live")
+    assert ("warning" in payload) is warned
+    assert live_inputs() == (1 if warned else 0)
+    keys = ["selected", "expanded", "via", "input", *(["warning"] if warned else [])]
     assert_contract(tree, ["ui", "select"], payload, keys)
 
 

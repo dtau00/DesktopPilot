@@ -137,7 +137,7 @@ def stub_pointer(monkeypatch):
 
 
 def test_a_coordinate_click_is_marked_and_journalled(stub_pointer):
-    result = invoke(PLAIN_APP, "ui", "click", "--at", "10,20")
+    result = invoke(PLAIN_APP, "--live", "ui", "click", "--at", "10,20")
 
     assert result.exit_code == 0
     payload = json.loads(result.output)
@@ -227,7 +227,7 @@ def test_a_plain_shot_is_the_whole_window_at_scale_1(stub_screen, tmp_path):
     from PIL import Image
 
     target = tmp_path / "plain.png"
-    result = invoke(PLAIN_APP, "shot", str(target))
+    result = invoke(PLAIN_APP, "--live", "shot", str(target))
 
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
@@ -251,7 +251,9 @@ def test_a_region_shot_is_cropped_zoomed_and_journalled(stub_screen, tmp_path):
     from PIL import Image
 
     target = tmp_path / "z.png"
-    result = invoke(PLAIN_APP, "shot", str(target), "--region", "10,20,100,50", "--grid", "20")
+    result = invoke(
+        PLAIN_APP, "--live", "shot", str(target), "--region", "10,20,100,50", "--grid", "20"
+    )
 
     assert result.exit_code == 0, result.output
     payload = json.loads(result.output)
@@ -267,7 +269,9 @@ def test_a_region_shot_is_cropped_zoomed_and_journalled(stub_screen, tmp_path):
 
 
 def test_a_region_past_the_window_is_clipped(stub_screen, tmp_path):
-    result = invoke(PLAIN_APP, "shot", str(tmp_path / "c.png"), "--region", "350,250,100,100")
+    result = invoke(
+        PLAIN_APP, "--live", "shot", str(tmp_path / "c.png"), "--region", "350,250,100,100"
+    )
 
     payload = json.loads(result.output)
     assert payload["clipped"] is True and payload["size"] == [50, 50]
@@ -296,7 +300,7 @@ def test_an_occluded_region_says_so(stub_screen, monkeypatch, tmp_path):
     seen: list[tuple] = []
     monkeypatch.setattr(ui, "is_occluded", lambda control, rect: seen.append(rect) or True)
 
-    result = invoke(PLAIN_APP, "shot", str(tmp_path / "o.png"), "--region", "0,0,40,30")
+    result = invoke(PLAIN_APP, "--live", "shot", str(tmp_path / "o.png"), "--region", "0,0,40,30")
 
     assert json.loads(result.output)["occluded"] is True
     assert seen == [(100, 50, 40, 30)]

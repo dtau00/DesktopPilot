@@ -57,7 +57,7 @@ A plugin from another package adds its own fixtures the same way.
   test, for a test that crashes it on purpose.
 - `--pilot-live` / `--pilot-no-live`: the live switch for the `pilot`
   context (real input, or background). Unset: `PILOT_LIVE`, then the
-  profile's `live`, then the default.
+  profile's `live`, then the default (background).
 
 ## On failure
 

@@ -99,7 +99,7 @@ def build_app_cli(app_name: str, profile: Profile | None, reg: Registry) -> type
             help=(
                 "--live: real pointer and keys, and a screen copy, as a user would. "
                 "--no-live: background, without the user's pointer and keyboard. "
-                f"Default: env {policy.ENV_VAR} (1/0), else the profile's `live`."
+                f"Default: env {policy.ENV_VAR} (1/0), else the profile's `live`, else background."
             ),
         ),
     ):

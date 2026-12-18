@@ -318,21 +318,21 @@ def test_events_mark_and_dumps_shapes(mousepad):
 @activates
 def test_type_keys_click_and_read_copy(mousepad):
     mousepad.focus()
-    mousepad("ui", "click", "app//Edit")
+    mousepad("--live", "ui", "click", "app//Edit")
     mousepad.focus()
-    mousepad("ui", "keys", "{Ctrl}{End}")
+    mousepad("--live", "ui", "keys", "{Ctrl}{End}")
     mousepad.focus()
-    typed = mousepad("ui", "type", "added é ✓")
+    typed = mousepad("--live", "ui", "type", "added é ✓")
     assert typed["typed"] == "added é ✓" and typed["via"] == "keys"
     assert edit_text(mousepad).endswith("added é ✓")
     mousepad.focus()
-    copied = mousepad("ui", "read", "app//Edit", "--copy")
+    copied = mousepad("--live", "ui", "read", "app//Edit", "--copy")
     assert copied["via"] == "clipboard" and copied["text"].endswith("added é ✓")
     mousepad.focus()
-    mousepad("ui", "type", "Z", "--into", "app//Edit", "--clear")
+    mousepad("--live", "ui", "type", "Z", "--into", "app//Edit", "--clear")
     assert edit_text(mousepad) == "Z"
     mousepad.focus()
-    mousepad("ui", "keys", "{Ctrl}a{Delete}", "--into", "app//Edit")
+    mousepad("--live", "ui", "keys", "{Ctrl}a{Delete}", "--into", "app//Edit")
     assert edit_text(mousepad) == ""
 
 
@@ -1104,9 +1104,9 @@ def test_electron_read_copy_and_follow_recording(electron, tmp_path):
             what="the palette",
         )
         electron.focus()
-        electron("ui", "type", "copy me")
+        electron("--live", "ui", "type", "copy me")
         electron.focus()
-        copied = electron("ui", "read", "focus", "--copy")
+        copied = electron("--live", "ui", "read", "focus", "--copy")
         assert copied["via"] == "clipboard" and copied["text"].endswith("copy me")
         if shutil.which("ffmpeg"):
             movie = tmp_path / "follow.mp4"

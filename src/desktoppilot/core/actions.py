@@ -252,6 +252,56 @@ def _wait_enabled(control, *, timeout: float, refind=None):
         ) from None
 
 
+def _is_split(control) -> bool:
+    """True for an element with two targets in one rect: a SplitButton, or
+    any element that offers both Invoke and ExpandCollapse. The centre of
+    its rect can be the menu arrow (Word's Track Changes: the centre is the
+    line between the button half and the "More Options" half), so a pointer
+    click there opens the menu and does not do the primary action."""
+    try:
+        if control.ControlTypeName == "SplitButtonControl":
+            return True
+    except Exception:  # noqa: BLE001 - unreadable type: go by the patterns
+        pass
+    return (
+        ui._pattern(control, "GetInvokePattern") is not None
+        and ui._pattern(control, "GetExpandCollapsePattern") is not None
+    )
+
+
+_INVOKE_ONLY = _STRONG_PATTERNS[:1]
+
+
+def _click_live(control, *, ctx: AppContext, activate: bool) -> str:
+    """Live mode auto: the foreground and the real pointer, as a user clicks.
+    A split element (see _is_split) takes Invoke, its primary action, before
+    the pointer. The other patterns act only when the element has no
+    on-screen rect, or the pointer cannot reach it."""
+    pointer_error: PilotError | None = None
+    refused: list[Exception] = []
+    if ui._visible_rect(control) is not None:
+        if activate:
+            ui.activate_app(ctx, control)
+        if _is_split(control):
+            how = _click_by_pattern(control, _INVOKE_ONLY, refused)
+            if how is not None:
+                return how
+        try:
+            return _click_with_pointer(control, button="left", double=False)
+        except PilotError as err:
+            pointer_error = err
+    elif activate:
+        ui.restore_app(ctx, control)
+    how = _click_by_pattern(control, _STRONG_PATTERNS + _WEAK_PATTERNS, refused)
+    if how is not None:
+        return how
+    reason = pointer_error or "the element is offscreen, has no size or cannot be read"
+    raise PilotError(
+        f"no way to click this element (no mouse target: {reason}; no usable pattern)"
+        + _refusal(refused)
+    ) from pointer_error
+
+
 def click(
     control,
     *,
@@ -265,15 +315,22 @@ def click(
     refind=None,
 ) -> str:
     """Click a control. mode: invoke (UIA patterns only), mouse (real pointer
-    only), auto (a UIA pattern when the control offers one, else the pointer).
-    auto is the default: a pattern click does not move the pointer, does not
-    depend on window position, and cannot hit a neighbouring control.
+    only), auto (the route depends on the live switch, below).
     A right-click or a double-click has no pattern equivalent, so both take
     the pointer - except a right-click in background mode auto, which opens
     the context menu through UIA first ("ContextMenu").
 
-    In background mode (`ctx.live` False) auto also tries ExpandCollapse and
-    LegacyIAccessible before the pointer; the pointer is the last resort.
+    In background mode (`ctx.live` False) auto tries Invoke, SelectionItem,
+    Toggle, ExpandCollapse and LegacyIAccessible; the pointer is the last
+    resort. In live mode (`ctx.live` True) auto clicks as a user does: the
+    window comes forward and the real pointer clicks the element; the
+    patterns act only when the element has no on-screen rect to click. The
+    one exception is a split element (a SplitButton, or an element with both
+    Invoke and ExpandCollapse): the centre of its rect can be the menu arrow,
+    so it takes Invoke, its primary action, and the pointer only when Invoke
+    fails. With
+    no `ctx` auto keeps its older order: a strong pattern (Invoke,
+    SelectionItem, Toggle), else the pointer, else LegacyIAccessible.
     The route is in the return value: "mouse" means the real pointer.
 
     A disabled control is waited on for up to `timeout` seconds, then raises
@@ -300,6 +357,9 @@ def click(
         if activate:
             ui.activate_app(ctx, control)
         return _click_with_pointer(control, button=button, double=double)
+
+    if mode == "auto" and ctx is not None and policy.is_live(ctx):
+        return _click_live(control, ctx=ctx, activate=activate)
 
     # A pattern route needs the window restored, not focused: SetFocus costs
     # time, steals the caret, and buys a pattern click nothing.
@@ -586,7 +646,9 @@ def select_item(
         label = collapse_whitespace(control.Name) or ui._label(control)
         element = ui.describe(control)
         pattern.Select()
-        return {"selected": label, "expanded": False, "via": "SelectionItem", "element": element}
+        return _note_select(
+            ctx, {"selected": label, "expanded": False, "via": "SelectionItem", "element": element}
+        )
 
     expander = ui._pattern(control, "GetExpandCollapsePattern")
     expanded = False
@@ -622,8 +684,19 @@ def select_item(
     # Read the label FIRST: picking an item tears the popup down, and every
     # property read on the dead element then raises a COMError.
     label = collapse_whitespace(target.Name)
-    how = ui.click(target, activate=False)
-    return {"selected": label, "expanded": expanded, "via": how}
+    how = ui.click(target, ctx=ctx, activate=False)
+    return _note_select(ctx, {"selected": label, "expanded": expanded, "via": how})
+
+
+def _note_select(ctx: AppContext | None, result: dict) -> dict:
+    """input "live" in live mode (the window came forward) or when the
+    pointer picked the item (+ warning in background mode); else
+    "background"."""
+    from . import policy  # policy imports fallback, which imports ui
+
+    if policy.is_live(ctx) or result["via"] == "mouse":
+        return policy.note(ctx, "ui select", result, "ui select")
+    return policy.note_background(result)
 
 
 def scroll(control, *, vertical: float | None = None, horizontal: float | None = None) -> dict:

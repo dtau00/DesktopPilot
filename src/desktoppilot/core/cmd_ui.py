@@ -105,7 +105,7 @@ def ui_group(profile: Profile | None) -> typer.Typer:
         ),
         depth: int = depth_opt,
     ):
-        """Read an element's text: value, else TextPattern, else --copy. In background (--no-live) --copy reads the TextPattern, then the Value, and takes the keys and the clipboard only when it has neither (with warning). JSON: selector, via (uia|clipboard), text (+ with --copy: input (background|live), and warning when background mode fell back to the clipboard)."""
+        """Read an element's text: value, else TextPattern, else --copy. In background (the default) --copy reads the TextPattern, then the Value, and takes the keys and the clipboard only when it has neither (with warning). JSON: selector, via (uia|clipboard), text (+ with --copy: input (background|live), and warning when background mode fell back to the clipboard)."""
 
         def body():
             control = _find(ctx, selector, timeout=timeout, depth=depth)
@@ -135,7 +135,11 @@ def ui_group(profile: Profile | None) -> typer.Typer:
             help="--at is relative to the top-left of a plain `shot` of the main window "
             "(its visible frame), so a point read off that shot lands.",
         ),
-        mode: str = typer.Option("auto", help="auto (pattern, else pointer) | invoke | mouse."),
+        mode: str = typer.Option(
+            "auto",
+            help="auto (background: pattern, else pointer; --live: pointer, else pattern) "
+            "| invoke | mouse.",
+        ),
         button: str = typer.Option("left", help="left | right."),
         double: bool = typer.Option(False, help="Double-click."),
         timeout: float = timeout_opt,
@@ -145,7 +149,7 @@ def ui_group(profile: Profile | None) -> typer.Typer:
             False, "--allow-disabled", help="Click the element even when it is disabled."
         ),
     ):
-        """Click through an accessibility pattern (UIA, or its AT-SPI action), or the pointer if it has none. --at X,Y clicks a screen point after the agent has read a screenshot. A disabled element is refused (Disabled) unless --allow-disabled. In background (--no-live) auto tries Invoke, SelectionItem, Toggle, ExpandCollapse, then LegacyIAccessible, and takes the pointer only when all fail (with warning); a right-click opens the context menu through UIA (via ContextMenu), else takes the pointer (with warning); a double-click and --at always take the foreground and the pointer (with warning). JSON: clicked (the selector), via (Invoke|SelectionItem|Toggle|ExpandCollapse|LegacyIAccessible|ContextMenu|mouse), element, input (background|live) (+ warning when background mode fell back to the pointer) - or with --at: clicked (null), point \\[x, y], relative, via, fallback (coordinates), input (live) (+ warning in background mode)."""
+        """Click through an accessibility pattern (UIA, or its AT-SPI action), or the pointer if it has none. --at X,Y clicks a screen point after the agent has read a screenshot. A disabled element is refused (Disabled) unless --allow-disabled. In --live mode auto clicks as a user does: the window comes to the front and the real pointer clicks the element; the patterns act only when it has no on-screen rect (--mode invoke stays patterns only), and a split element (SplitButton, or Invoke with ExpandCollapse) takes Invoke first and the pointer only when Invoke fails. In background (the default) auto tries Invoke, SelectionItem, Toggle, ExpandCollapse, then LegacyIAccessible, and takes the pointer only when all fail (with warning); a right-click opens the context menu through UIA (via ContextMenu), else takes the pointer (with warning); a double-click and --at always take the foreground and the pointer (with warning). JSON: clicked (the selector), via (Invoke|SelectionItem|Toggle|ExpandCollapse|LegacyIAccessible|ContextMenu|mouse), element, input (background|live) (+ warning when background mode fell back to the pointer) - or with --at: clicked (null), point \\[x, y], relative, via, fallback (coordinates), input (live) (+ warning in background mode)."""
 
         def coordinates():
             actx = app_context(ctx)
@@ -216,7 +220,7 @@ def ui_group(profile: Profile | None) -> typer.Typer:
         hidden: bool = hidden_opt,
         depth: int = depth_opt,
     ):
-        """Move the real pointer to an element's centre, or to --at X,Y, and leave it there: tooltips, hover menus, hover previews. The app's main window comes to the front first. --dwell S holds S seconds and stops early if something else moves the pointer. A hover has no background route: in background (--no-live) it still takes the foreground and the pointer (with warning). JSON: hovered (the selector, or null with --at), x, y (screen), via, held (the pointer was still there at the end), input (live) (+ warning in background mode), element - or with --at: relative, fallback (coordinates)."""
+        """Move the real pointer to an element's centre, or to --at X,Y, and leave it there: tooltips, hover menus, hover previews. The app's main window comes to the front first. --dwell S holds S seconds and stops early if something else moves the pointer. A hover has no background route: in background (the default) it still takes the foreground and the pointer (with warning). JSON: hovered (the selector, or null with --at), x, y (screen), via, held (the pointer was still there at the end), input (live) (+ warning in background mode), element - or with --at: relative, fallback (coordinates)."""
 
         def coordinates():
             actx = app_context(ctx)
@@ -253,7 +257,7 @@ def ui_group(profile: Profile | None) -> typer.Typer:
         timeout: float = timeout_opt,
         depth: int = depth_opt,
     ):
-        """Type literal text into the focused element, or into --into SELECTOR, as a keyboard would (virtual key + Shift). Keys and shortcuts go through `ui keys`. In background (--no-live) an --into element with a writable Value gets the text through it (appended, or in its place with --clear; newline and tab set as they are), with no focus and no keys; else the keys are typed (with warning). JSON: typed, into, via (keys|Value), input (background|live) (+ verified with via Value: the value read back is the one written; + warning when background mode fell back to the keys)."""
+        """Type literal text into the focused element, or into --into SELECTOR, as a keyboard would (virtual key + Shift). Keys and shortcuts go through `ui keys`. In background (the default) an --into element with a writable Value gets the text through it (appended, or in its place with --clear; newline and tab set as they are), with no focus and no keys; else the keys are typed (with warning). JSON: typed, into, via (keys|Value), input (background|live) (+ verified with via Value: the value read back is the one written; + warning when background mode fell back to the keys)."""
 
         def body():
             actx = app_context(ctx)
@@ -294,7 +298,7 @@ def ui_group(profile: Profile | None) -> typer.Typer:
         hidden: bool = hidden_opt,
         depth: int = depth_opt,
     ):
-        """Pick a list, combo or menu item; expands the control first. Without --item, selects the element itself. In background (--no-live) the window is un-minimized but not brought to the front. JSON: selected (the label; "" for an unnamed item), expanded, via, and element without --item."""
+        """Pick a list, combo or menu item; expands the control first. Without --item, selects the element itself. In background (the default) the window is un-minimized but not brought to the front, and an --item with no usable pattern is clicked with the pointer (with warning). JSON: selected (the label; "" for an unnamed item), expanded, via, input (background|live) (+ warning when background mode fell back to the pointer), and element without --item."""
 
         def body():
             control = _find(ctx, selector, timeout=timeout, hidden=hidden, depth=depth)
@@ -376,7 +380,7 @@ def ui_group(profile: Profile | None) -> typer.Typer:
         timeout: float = timeout_opt,
         depth: int = depth_opt,
     ):
-        """Send keystrokes in uiautomation syntax ({Ctrl}l, not ^l). --into targets a control. In background (--no-live) the app's `keys` hooks get the keys first; one that handles them sends no real keys and takes no foreground. With no such hook the real keys are sent (with warning). JSON: keys, into, via (keys, or the route of the hook that handled them), input (background|live) (+ warning when background mode fell back to the real keys)."""
+        """Send keystrokes in uiautomation syntax ({Ctrl}l, not ^l). --into targets a control. In background (the default) the app's `keys` hooks get the keys first; one that handles them sends no real keys and takes no foreground. With no such hook the real keys are sent (with warning). JSON: keys, into, via (keys, or the route of the hook that handled them), input (background|live) (+ warning when background mode fell back to the real keys)."""
 
         def body():
             actx = app_context(ctx)
@@ -441,7 +445,7 @@ def ui_group(profile: Profile | None) -> typer.Typer:
         ),
         timeout: float = timeout_opt,
     ):
-        """Bring a window to the foreground. The window is --selector (or --root, the same). Taking the foreground has no background route: in background (--no-live) it still does it (with warning). JSON: activated, input (live) (+ warning in background mode)."""
+        """Bring a window to the foreground. The window is --selector (or --root, the same). Taking the foreground has no background route: in background (the default) it still does it (with warning). JSON: activated, input (live) (+ warning in background mode)."""
 
         def body():
             actx = app_context(ctx)

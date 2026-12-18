@@ -257,7 +257,7 @@ def add_single_commands(root: typer.Typer) -> None:
             help="Lines every STEP screen px, each crossing labelled 'X,Y' for ui click --at.",
         ),
     ):
-        """Screenshot a window or a single control, optionally cropped, zoomed and gridded. A live shot is a copy of the screen: a window on top of the target is in it (occluded says so). In background (--no-live) a target in a window of its own is printed from that window, so nothing on top shows; the desktop, or a window print that fails, is a screen copy (with warning). A minimized target is refused. JSON: path, origin \\[x, y], size \\[w, h] (source px), scale, image_size, resample (none|nearest|lanczos), clipped, occluded, capture (screen|window), grid (null or step, label_every) (+ warning when a window print fell back to the screen). Image to screen: X = origin.x + floor(ix / scale), same for y; grid labels are already screen coordinates."""
+        """Screenshot a window or a single control, optionally cropped, zoomed and gridded. A live shot is a copy of the screen: a window on top of the target is in it (occluded says so). In background (the default) a target in a window of its own is printed from that window, so nothing on top shows; the desktop, or a window print that fails, is a screen copy (with warning). A minimized target is refused. JSON: path, origin \\[x, y], size \\[w, h] (source px), scale, image_size, resample (none|nearest|lanczos), clipped, occluded, capture (screen|window), grid (null or step, label_every) (+ warning when a window print fell back to the screen). Image to screen: X = origin.x + floor(ix / scale), same for y; grid labels are already screen coordinates."""
         destination = shot_destination(path_arg, out)
 
         def body():
