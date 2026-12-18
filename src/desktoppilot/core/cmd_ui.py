@@ -294,7 +294,7 @@ def ui_group(profile: Profile | None) -> typer.Typer:
         hidden: bool = hidden_opt,
         depth: int = depth_opt,
     ):
-        """Pick a list, combo or menu item; expands the control first. Without --item, selects the element itself. JSON: selected (the label; "" for an unnamed item), expanded, via, and element without --item."""
+        """Pick a list, combo or menu item; expands the control first. Without --item, selects the element itself. In background (--no-live) the window is un-minimized but not brought to the front. JSON: selected (the label; "" for an unnamed item), expanded, via, and element without --item."""
 
         def body():
             control = _find(ctx, selector, timeout=timeout, hidden=hidden, depth=depth)

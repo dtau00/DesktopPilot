@@ -1111,6 +1111,48 @@ def test_live_mode_restores_a_minimized_window_with_set_active(real_input, monke
     assert control.window.calls == ["SetActive"]
 
 
+def test_background_select_takes_no_foreground_and_no_pointer(real_input, pointer):
+    control = Expander(COLLAPSED, patterns=["SelectionItem"])
+    control.Name = "One"
+    assert ui.select_item(control, ctx=app_ctx(False))["via"] == "SelectionItem"
+    assert control.calls == ["SelectionItem"]
+    assert control.window.calls == []
+    assert real_input == [] and pointer == []
+
+
+def test_background_select_restores_a_minimized_window_without_the_foreground(
+    real_input, monkeypatch
+):
+    shown = _record_show(monkeypatch)
+    control = Expander(COLLAPSED, patterns=["SelectionItem"])
+    control.Name = "One"
+    ui.select_item(control, ctx=app_ctx(False))
+    assert shown == [(7, win32con.SW_SHOWNOACTIVATE)]
+    assert control.window.calls == [] and real_input == []
+
+
+def test_background_select_of_an_item_takes_no_foreground(real_input, pointer, monkeypatch):
+    control = Expander(COLLAPSED, patterns=["ExpandCollapse"])
+    item = StubControl(patterns=["SelectionItem"])
+    item.Name = "Two"
+    monkeypatch.setattr(ui, "_find_item", lambda scope, name, **_: item)
+    monkeypatch.setattr(ui, "popup_roots", lambda deadline=None: [])
+    result = ui.select_item(control, "Two", ctx=app_ctx(False), timeout=1)
+    assert (result["selected"], result["expanded"], result["via"]) == (
+        "Two",
+        True,
+        "SelectionItem",
+    )
+    assert control.window.calls == [] and real_input == [] and pointer == []
+
+
+def test_live_select_still_activates(real_input):
+    control = Expander(COLLAPSED, patterns=["SelectionItem"])
+    control.Name = "One"
+    ui.select_item(control, ctx=app_ctx(True))
+    assert real_input == ["activate"]
+
+
 @pytest.mark.parametrize("live", [True, False])
 def test_a_window_that_is_not_minimized_is_left_alone(live, real_input, monkeypatch):
     shown: list[tuple] = []
