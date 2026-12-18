@@ -19,7 +19,9 @@ to Word.
   usually means the window is too narrow, not a feature gate.
 - **`window_size` is in DIPs**, scaled by the DPI at launch.
 - **`ui type` and `ui keys` cannot drive a WPF pane.** Use `ui set-value`
-  for a text box and `ui select --item` for a combo box.
+  for a text box and `ui select --item` for a combo box. With `--no-live`,
+  `ui type --into` writes through the Value pattern when the element has a
+  writable one (`via: Value`); a `warning` means it typed real keys.
 - **WPF lists are virtualized and trees collapsed.** Count with `ui count`,
   never with `ui find --all`.
 - **Every UIA query grows WINWORD**, and only a restart gives it back.

@@ -212,8 +212,11 @@ the strong patterns; it takes the pointer only when all fail, and says so
 through UIA (`via: ContextMenu`; Windows only), else it takes the pointer
 the same way. A double-click, `ui click --at`, `ui hover` and
 `ui activate` have no background route: they take the foreground and the
-real input, with `input: live` and a `warning`. The JSON of these commands
-says `input` (`background` or `live`). The order: the option,
+real input, with `input: live` and a `warning`. `ui type --into SEL`
+writes through a writable Value (`via: Value`, `verified`), and
+`ui read --copy` reads the TextPattern, then the Value (`via: uia`); with
+neither they type the keys or use the clipboard, with that `warning`. The
+JSON of these commands says `input` (`background` or `live`). The order: the option,
 then `PILOT_LIVE` (`1`/`0`, `true`/`false`, `yes`/`no`, any case), then
 the profile's `live`, then the default (live).
 `PILOT_<APP>_PID=N` (the profile name upper-cased, `-` as `_`:

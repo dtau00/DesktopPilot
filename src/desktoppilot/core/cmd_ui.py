@@ -105,12 +105,21 @@ def ui_group(profile: Profile | None) -> typer.Typer:
         ),
         depth: int = depth_opt,
     ):
-        """Read an element's text: value, else TextPattern, else --copy. JSON: selector, via, text."""
+        """Read an element's text: value, else TextPattern, else --copy. In background (--no-live) --copy reads the TextPattern, then the Value, and takes the keys and the clipboard only when it has neither (with warning). JSON: selector, via (uia|clipboard), text (+ with --copy: input (background|live), and warning when background mode fell back to the clipboard)."""
 
         def body():
             control = _find(ctx, selector, timeout=timeout, depth=depth)
-            text = ui.copy_text(control) if copy else ui.text_of(control)
-            return {"selector": selector, "via": "clipboard" if copy else "uia", "text": text}
+            if not copy:
+                return {"selector": selector, "via": "uia", "text": ui.text_of(control)}
+            actx = app_context(ctx)
+            if not policy.is_live(actx):
+                text = ui.pattern_text(control)
+                if text is not None:
+                    result = {"selector": selector, "via": "uia", "text": text}
+                    return policy.note_background(result)
+            text = ui.copy_text(control)
+            result = {"selector": selector, "via": "clipboard", "text": text}
+            return policy.note(actx, "ui read", result, "ui read --copy")
 
         run_for(ctx, "ui read", body)
 
@@ -244,15 +253,18 @@ def ui_group(profile: Profile | None) -> typer.Typer:
         timeout: float = timeout_opt,
         depth: int = depth_opt,
     ):
-        """Type literal text into the focused element, or into --into SELECTOR, as a keyboard would (virtual key + Shift). Keys and shortcuts go through `ui keys`. JSON: typed, into, via."""
+        """Type literal text into the focused element, or into --into SELECTOR, as a keyboard would (virtual key + Shift). Keys and shortcuts go through `ui keys`. In background (--no-live) an --into element with a writable Value gets the text through it (appended, or in its place with --clear; newline and tab set as they are), with no focus and no keys; else the keys are typed (with warning). JSON: typed, into, via (keys|Value), input (background|live) (+ verified with via Value: the value read back is the one written; + warning when background mode fell back to the keys)."""
 
         def body():
             actx = app_context(ctx)
             control = _find(ctx, selector, timeout=timeout, depth=depth) if selector else None
             if control is None and actx.profile is not None:
                 ui.activate_app(actx)
-            ui.type_text(text, control=control, clear=clear)
-            return {"typed": text, "into": selector, "via": "keys"}
+            done = ui.type_text(text, control=control, clear=clear, ctx=actx)
+            result = {"typed": text, "into": selector, **done}
+            if done["via"] == "Value":
+                return policy.note_background(result)
+            return policy.note(actx, "ui type", result, "ui type")
 
         run(body, ctx=app_context(ctx) if selector else None, command="ui type")
 

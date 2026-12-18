@@ -1225,3 +1225,190 @@ def test_a_double_click_takes_the_pointer_in_both_modes(live, element3, real_inp
     assert raw.calls == [] and control.calls == []
     assert real_input == ["activate"]
     assert pointer == [(140, 215, "left", True)]
+
+
+# --------------------------------------------------- background type and read
+
+
+class TextBox:
+    """A text control with an optional Value and an optional TextPattern;
+    focus and every key are recorded."""
+
+    def __init__(self, *, value=None, read_only=False, document=None, refuse=False):
+        self.value, self.read_only, self.document, self.refuse = value, read_only, document, refuse
+        self.calls: list[str] = []
+
+    def SetFocus(self):
+        self.calls.append("focus")
+
+    def GetValuePattern(self):
+        if self.value is None:
+            raise AttributeError("GetValuePattern")
+        owner = self
+
+        class Pattern:
+            IsReadOnly = owner.read_only
+
+            @property
+            def Value(self):
+                return owner.value
+
+            def SetValue(self, text, **_):
+                if owner.refuse:
+                    raise COMError(-2147220991, "the element refused", None)
+                owner.calls.append("SetValue")
+                owner.value = text
+
+        return Pattern()
+
+    def GetTextPattern(self):
+        if self.document is None:
+            raise AttributeError("GetTextPattern")
+        owner = self
+
+        class Range:
+            @staticmethod
+            def GetText(max_length):
+                return owner.document
+
+        class Pattern:
+            DocumentRange = Range()
+
+        return Pattern()
+
+
+@pytest.fixture
+def keys(monkeypatch) -> list[str]:
+    """Every real key: typed text per character, and SendKeys strings."""
+    seen: list[str] = []
+    monkeypatch.setattr(ui, "_keystrokes", lambda text: list(text))
+    monkeypatch.setattr(ui, "_send_input", seen.append)
+    monkeypatch.setattr(ui.auto, "SendKeys", lambda text, **k: seen.append(text))
+    return seen
+
+
+def test_background_type_appends_through_the_value(keys):
+    box = TextBox(value="Hello")
+    assert ui.type_text(" world", control=box, ctx=app_ctx(False)) == {
+        "via": "Value",
+        "verified": True,
+    }
+    assert box.value == "Hello world"
+    assert box.calls == ["SetValue"] and keys == []
+
+
+def test_background_type_with_clear_replaces_the_value(keys):
+    box = TextBox(value="old")
+    assert ui.type_text("new", control=box, clear=True, ctx=app_ctx(False))["via"] == "Value"
+    assert box.value == "new" and keys == []
+
+
+def test_background_type_sets_newline_and_tab_as_they_are(keys):
+    box = TextBox(value="")
+    ui.type_text("a\tb\nc\r\n", control=box, ctx=app_ctx(False))
+    assert box.value == "a\tb\nc\r\n" and keys == []
+
+
+class Capped(TextBox):
+    """A text box that keeps only its first three characters."""
+
+    def GetValuePattern(self):
+        pattern = super().GetValuePattern()
+        set_value = pattern.SetValue
+        pattern.SetValue = lambda text, **k: set_value(text[:3], **k)
+        return pattern
+
+
+def test_background_type_reports_a_write_that_does_not_read_back(keys):
+    box = Capped(value="ab")
+    assert ui.type_text("cd", control=box, ctx=app_ctx(False)) == {
+        "via": "Value",
+        "verified": False,
+    }
+    assert box.value == "abc" and keys == []
+
+
+@pytest.mark.parametrize(
+    "box",
+    [TextBox(value="old", read_only=True), TextBox(), TextBox(value="old", refuse=True)],
+    ids=["read-only", "no-value", "refused"],
+)
+def test_background_type_without_a_writable_value_types_the_keys(box, keys):
+    assert ui.type_text("ab", control=box, ctx=app_ctx(False)) == {"via": "keys"}
+    assert "focus" in box.calls and "SetValue" not in box.calls
+    assert keys == ["a", "b"]
+
+
+def test_background_type_with_no_control_types_the_keys(keys):
+    assert ui.type_text("ab", ctx=app_ctx(False)) == {"via": "keys"}
+    assert keys == ["a", "b"]
+
+
+@pytest.mark.parametrize("ctx", [None, app_ctx(True)], ids=["no-ctx", "live"])
+def test_live_type_types_the_keys_even_with_a_value(ctx, keys):
+    box = TextBox(value="old")
+    assert ui.type_text("ab", control=box, clear=True, ctx=ctx) == {"via": "keys"}
+    assert box.calls == ["focus"] and box.value == "old"
+    assert keys == ["{Ctrl}a{Delete}", "a", "b"]
+
+
+@pytest.mark.parametrize(
+    ("box", "text"),
+    [
+        (TextBox(document="the document", value="the value"), "the document"),
+        (TextBox(document="", value="the value"), "the value"),
+        (TextBox(value="the value"), "the value"),
+        (TextBox(value=""), ""),
+        (TextBox(document=""), ""),
+    ],
+    ids=["text-first", "empty-text-then-value", "value-only", "empty-value", "empty-text"],
+)
+def test_pattern_text_reads_the_text_pattern_then_the_value(box, text):
+    assert ui.pattern_text(box) == text
+
+
+def test_pattern_text_is_none_without_either_pattern():
+    assert ui.pattern_text(TextBox()) is None
+
+
+@pytest.fixture
+def clipboard(monkeypatch) -> list[str]:
+    from desktoppilot.core import clip
+
+    seen: list[str] = []
+    monkeypatch.setattr(clip, "clear", lambda: None)
+    monkeypatch.setattr(clip, "read", lambda: "copied")
+    monkeypatch.setattr(ui.auto, "SendKeys", lambda text, **k: seen.append(text))
+
+    class Kept:
+        def __enter__(self):
+            return {}
+
+        def __exit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(clip, "preserved", Kept)
+    return seen
+
+
+@pytest.mark.parametrize(
+    ("box", "text"),
+    [(TextBox(document="the document"), "the document"), (TextBox(value="v"), "v")],
+    ids=["text-pattern", "value"],
+)
+def test_background_copy_reads_a_pattern_with_no_keys(box, text, clipboard):
+    assert ui.copy_text(box, ctx=app_ctx(False)) == text
+    assert clipboard == [] and box.calls == []
+
+
+def test_background_copy_without_a_pattern_uses_the_clipboard(clipboard):
+    box = TextBox()
+    assert ui.copy_text(box, ctx=app_ctx(False)) == "copied"
+    assert box.calls == ["focus"] and clipboard == ["{Ctrl}a", "{Ctrl}c"]
+
+
+@pytest.mark.parametrize("ctx", [None, app_ctx(True)], ids=["no-ctx", "live"])
+def test_live_copy_uses_the_clipboard_even_with_a_pattern(ctx, clipboard):
+    box = TextBox(document="the document")
+    assert ui.copy_text(box, ctx=ctx) == "copied"
+    assert clipboard == ["{Ctrl}a", "{Ctrl}c"]

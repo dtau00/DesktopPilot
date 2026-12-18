@@ -348,7 +348,37 @@ def click(
         ) from err
 
 
-def type_text(text: str, *, control=None, clear: bool = False, interval: float = 0.01) -> None:
+def _type_by_value(control, text: str, *, clear: bool, ctx: AppContext | None) -> dict | None:
+    """Write `text` at the end of the control's value (or in its place with
+    `clear`) through the Value pattern: no focus, no keystrokes. The text is
+    set as it is, so a newline or a tab stays a character. None when the
+    control has no writable Value pattern or refuses the write."""
+    pattern = ui._pattern(control, "GetValuePattern")
+    if pattern is None:
+        return None
+    try:
+        if pattern.IsReadOnly:
+            return None
+        wanted = text if clear else (pattern.Value or "") + text
+        ui.restore_app(ctx, control)
+        pattern.SetValue(wanted, waitTime=0.05)
+    except Exception:  # noqa: BLE001 - the element refused the write: type the keys instead
+        return None
+    try:
+        value = pattern.Value
+    except Exception:  # noqa: BLE001 - the write can tear the element down
+        value = None
+    return {"via": "Value", "verified": value == wanted}
+
+
+def type_text(
+    text: str,
+    *,
+    control=None,
+    clear: bool = False,
+    interval: float = 0.01,
+    ctx: AppContext | None = None,
+) -> dict:
     """Type `text` as a keyboard would: the layout's virtual key plus Shift for
     each character, not a Unicode packet. An app's keyboard hook that matches
     virtual keys (say, an autocomplete that watches Space, digits, '.' and
@@ -356,8 +386,19 @@ def type_text(text: str, *, control=None, clear: bool = False, interval: float =
     cannot produce falls back to a Unicode packet; newline and tab become
     Enter and Tab.
 
+    In background mode (`ctx.live` False) a control with a writable Value
+    pattern gets the text through it instead: {"via": "Value", "verified":
+    the value read back is the one written}. Else, and in live mode, the keys
+    are typed: {"via": "keys"}.
+
     The text is literal: '{Ctrl}' types as braces. Keys and shortcuts go
     through send_keys."""
+    from . import policy  # policy imports fallback, which imports ui
+
+    if control is not None and not policy.is_live(ctx):
+        done = _type_by_value(control, text, clear=clear, ctx=ctx)
+        if done is not None:
+            return done
     if control is not None:
         control.SetFocus()
     if clear:
@@ -366,6 +407,7 @@ def type_text(text: str, *, control=None, clear: bool = False, interval: float =
         ui._send_input(inputs)
         time.sleep(interval)
     time.sleep(0.05)
+    return {"via": "keys"}
 
 
 def send_keys(keys: str, *, control=None) -> None:
@@ -400,10 +442,44 @@ def set_value(control, text: str, *, ctx: AppContext | None = None, activate: bo
     return {"set": text, "value": value, "verified": value == text, "element": ui.describe(control)}
 
 
-def copy_text(control=None) -> str:
+def pattern_text(control) -> str | None:
+    """The control's whole text with no input: the TextPattern's document
+    range, else the Value pattern's value. None when it offers neither (or
+    both fail to read)."""
+    text = None
+    pattern = ui._pattern(control, "GetTextPattern")
+    if pattern is not None:
+        try:
+            text = pattern.DocumentRange.GetText(-1)
+        except Exception:  # noqa: BLE001 - the document went away mid-read: try Value
+            text = None
+        if text:
+            return text
+    pattern = ui._pattern(control, "GetValuePattern")
+    if pattern is not None:
+        try:
+            value = pattern.Value
+        except Exception:  # noqa: BLE001 - unreadable: what TextPattern gave, if anything
+            value = None
+        if value is not None:
+            return value
+    return text
+
+
+def copy_text(control=None, *, ctx: AppContext | None = None) -> str:
     """Select-all then copy, and read the clipboard. The fallback for surfaces
     that expose no UIA value - Electron chat panes among them. The
-    clipboard's text is put back afterwards (clip.preserved)."""
+    clipboard's text is put back afterwards (clip.preserved).
+
+    In background mode (`ctx.live` False) the control's TextPattern, then
+    its Value, is read first (pattern_text); the keys and the clipboard are
+    the fallback."""
+    from . import policy  # policy imports fallback, which imports ui
+
+    if control is not None and not policy.is_live(ctx):
+        text = pattern_text(control)
+        if text is not None:
+            return text
     if control is not None:
         control.SetFocus()
     with clip.preserved():
