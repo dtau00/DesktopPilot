@@ -56,7 +56,8 @@ def record_group() -> typer.Typer:
         follow: bool = typer.Option(
             False,
             "--follow",
-            help="Follow the window if it moves; on Windows parts drawn through "
+            help="Follow the window if it moves (on Windows background mode always does); with --live on "
+            "Windows parts drawn through "
             "DirectComposition (Notepad's tab strip, WebView2 panes) record black; on Linux "
             "the window's own pixels, without the title bar.",
         ),
@@ -66,7 +67,7 @@ def record_group() -> typer.Typer:
             help="Record even if another window covers the area; the agent asks the user first.",
         ),
     ):
-        """Start recording in the background and return once the file is being written. Confirm with the user what to record (which window, the full screen, or a region) unless the request already says so; mic is off unless --mic. By default the window is brought to the front and the screen under its rect at start is recorded: a moved window is not followed, a window on top is in the video (clipped: the rect was cut to the screen; margin: what --margin added). The terminal this runs in is minimized meanwhile and `stop` restores it. Another app's window over the area (the window's, or a --region of an app that is open; never --full-screen) stops the start: tell the user which, ask whether to close them or continue, and only then rerun with --allow-covered. JSON: path, target, fps, mic, pid, log, minimized_windows, covering - or the Covered error with details.covering."""
+        """Start recording in the background and return once the file is being written. Confirm with the user what to record (which window, the full screen, or a region) unless the request already says so; mic is off unless --mic. On Windows in background mode (not --live) the window, or --follow, is copied from its own pixels (capture: wgc): it stays where it is in the z-order, a window on top is not in the video, nothing is minimized and there is no cover check; it must not be minimized at start. In --live mode, or with --margin, the window is brought to the front and the screen under its rect at start is recorded: a moved window is not followed, a window on top is in the video (clipped: the rect was cut to the screen; margin: what --margin added). The terminal this runs in is minimized meanwhile and `stop` restores it. Another app's window over the area (the window's, or a --region of an app that is open; never --full-screen) stops the start: tell the user which, ask whether to close them or continue, and only then rerun with --allow-covered. JSON: path, target, capture (wgc, gdigrab; x11grab on Linux), fps, mic, pid, log, minimized_windows, covering - or the Covered error with details.covering."""
         destination = given(path_arg, out)
 
         def body():
@@ -96,7 +97,7 @@ def record_group() -> typer.Typer:
             False, "--force", help="Kill ffmpeg instead; the file may not play."
         ),
     ):
-        """Stop recording, wait until the MP4 is finished and playable, bring back the terminal `start` minimized, and report the file. JSON: path, duration_s, size_bytes, size_mb, video (codec, width, height, fps, frames, bit_rate_kbps), audio (null: no sound), target, started, stopped, exit_code, restored_windows, log (+ warning)."""
+        """Stop recording, wait until the MP4 is finished and playable, bring back the terminal `start` minimized, and report the file. JSON: path, duration_s, size_bytes, size_mb, video (codec, width, height, fps, frames, bit_rate_kbps), audio (null: no sound), target, capture, started, stopped, exit_code, restored_windows, log (+ warning)."""
 
         def body():
             actx = app_context(ctx)
@@ -109,7 +110,7 @@ def record_group() -> typer.Typer:
 
     @group.command("status")
     def record_status(ctx: typer.Context):
-        """Whether a recording is running. One whose ffmpeg ended on its own (the window closed) is reported once as stale, then forgotten. JSON: recording, path, started, elapsed_s, target, pid - or recording: false."""
+        """Whether a recording is running. One whose ffmpeg ended on its own (the window closed) is reported once as stale, then forgotten. JSON: recording, path, started, elapsed_s, target, capture, pid - or recording: false."""
         run(lambda: recording.status(app_context(ctx)))
 
     @group.command("gif")

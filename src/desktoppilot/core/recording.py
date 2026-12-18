@@ -16,11 +16,19 @@ next to the session file:
 - `<app>.recording.log`, ffmpeg's stderr - where a wrong window title or a
   missing microphone shows up.
 
+In background mode (not `--live`) a window is copied through
+Windows.Graphics.Capture instead (core/wgc.py, capture "wgc"): its own
+pixels, so nothing is activated, nothing on top shows and no terminal is
+minimized. The supervisor then runs the capture itself, writes the frames
+to ffmpeg's stdin, and ends ffmpeg by closing stdin. Since the frame size is
+known only once the capture runs, the supervisor builds that argv.
+
 The argv builders are pure, so the unit tests need no ffmpeg.
 """
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import math
@@ -39,7 +47,7 @@ from pathlib import Path
 from ..linux import procs as linux_procs
 from ..linux import recording as linux_recording
 from ..linux import x11
-from . import apps, imaging, paths, selectors, ui
+from . import apps, imaging, paths, selectors, ui, wgc
 from .errors import Covered, NoApp, NotPresent, PilotError, Timeout
 from .native import WINDOWS, win32api, win32con, win32gui, win32process
 from .registry import AppContext
@@ -169,6 +177,14 @@ def input_args(target: dict, fps: int) -> list[str]:
         x, y, w, h = target["rect"]
         args += ["-offset_x", str(x), "-offset_y", str(y), "-video_size", f"{w}x{h}"]
     return [*args, "-i", "desktop"]
+
+
+def capture_of(target: dict) -> str:
+    """How the target is copied: "wgc" (the window's own pixels), else the
+    screen grab ffmpeg runs - "gdigrab", or "x11grab" on Linux."""
+    if target["kind"] == "wgc":
+        return "wgc"
+    return "gdigrab" if WINDOWS else "x11grab"
 
 
 def window_rect(frame: imaging.Rect, screen: imaging.Rect) -> tuple[imaging.Rect, bool]:
@@ -639,13 +655,26 @@ def _region_owner(ctx: AppContext):
     return None if ui.is_minimized(window) else window
 
 
-def _target(window, full_screen: bool, region: str | None, follow: bool, margin=None) -> dict:
+def _target(
+    window,
+    full_screen: bool,
+    region: str | None,
+    follow: bool,
+    margin=None,
+    *,
+    own_pixels: bool = False,
+) -> dict:
+    """What to record. `own_pixels` (background mode, a window) copies the
+    window through Windows.Graphics.Capture: no activation, no rect; the
+    supervisor adds the frame size once the capture runs."""
     if full_screen:
         return {"kind": "screen", "rect": list(ui.virtual_screen_rect())}
     if region:
         return {"kind": "region", "rect": list(imaging.parse_region(region))}
     hwnd = ui._top_level_handle(window)
     title = win32gui.GetWindowText(hwnd)
+    if own_pixels:
+        return {"kind": "wgc", "hwnd": hwnd, "title": title}
     if follow:
         if WINDOWS and not title:
             # gdigrab finds the window by its exact title; x11grab by its id.
@@ -659,6 +688,8 @@ def _target(window, full_screen: bool, region: str | None, follow: bool, margin=
 
 
 def describe(target: dict) -> str:
+    if target["kind"] == "wgc":
+        return f"window {target['title']!r} wgc"
     if target["kind"] == "window":
         where = "follow" if target.get("follow") else ",".join(map(str, target["rect"]))
         return f"window {target['title']!r} {where}"
@@ -686,8 +717,12 @@ def start(
     is not in the video; `stop` restores it. In the default window mode
     (grown by `margin`, 'L,T,R,B' or 'N') and with a region, another app's
     window over the area refuses the start (Covered) unless `allow_covered`.
-    JSON: path, target, fps, mic, pid, log, minimized_windows, covering (null
-    when not checked)."""
+    In background mode a window (not grown by `margin`) is copied from its
+    own pixels instead: no activation, no cover check, no terminal minimized.
+    JSON: path, target, capture, fps, mic, pid, log, minimized_windows,
+    covering (null when not checked)."""
+    from . import policy  # policy imports fallback, which imports ui
+
     path = state_file(ctx.name)
     current = read_state(path)
     if current is not None and recording(current):
@@ -717,14 +752,18 @@ def start(
         window = _region_owner(ctx)
     else:
         window = _main_window(ctx)
+    # A screen area grown by --margin has no window of its own to copy.
+    own_pixels = (
+        WINDOWS and not policy.is_live(ctx) and not full_screen and not region and sides is None
+    )
     exclude = ui._top_level_handle(window) if window else 0
     # A followed window is copied from its own pixels: nothing on top shows.
-    hidden = [] if follow else console_windows(exclude)
+    hidden = [] if follow or own_pixels else console_windows(exclude)
     minimized = minimize(hidden)
     try:
-        target = _target(window, full_screen, region, follow, sides)
+        target = _target(window, full_screen, region, follow, sides, own_pixels=own_pixels)
         covering = None
-        if window and not follow:  # the window, grown by --margin, or a region
+        if window and not follow and not own_pixels:  # the window, grown by --margin, or a region
             # Still above the activated target: topmost windows, or ones the
             # activation did not push down. A popup or menu of the app (its
             # process) is part of the picture, in the margin too.
@@ -749,7 +788,9 @@ def _start(
     minimized: list[dict],
 ) -> dict:
     path = state_file(ctx.name)
-    argv = ffmpeg_argv(ffmpeg, target, target_file, fps=fps, mic=mic)
+    capture = capture_of(target)
+    # A "wgc" frame size comes from the capture: the supervisor builds that argv.
+    argv = None if capture == "wgc" else ffmpeg_argv(ffmpeg, target, target_file, fps=fps, mic=mic)
     # Gone first, so the file appearing below means ffmpeg is writing it.
     target_file.unlink(missing_ok=True)
     log = log_file(ctx.name)
@@ -765,8 +806,10 @@ def _start(
             "requested": time.time(),
             "started": None,
             "target": target,
+            "capture": capture,
             "fps": fps,
             "mic": mic,
+            "ffmpeg": str(ffmpeg),
             "argv": argv,
             "minimized": [window["hwnd"] for window in minimized],
         },
@@ -791,8 +834,9 @@ def _start(
         return None
 
     warning = None
+    timeout = START_TIMEOUT + (wgc.FIRST_FRAME_TIMEOUT if capture == "wgc" else 0)
     try:
-        state = wait_until(running, timeout=START_TIMEOUT, interval=POLL, fatal=(PilotError,))
+        state = wait_until(running, timeout=timeout, interval=POLL, fatal=(PilotError,))
     except Timeout:
         state = read_state(path) or {}
         if not recording(state):
@@ -804,7 +848,8 @@ def _start(
         raise
     result = {
         "path": str(target_file),
-        "target": target,
+        "target": state.get("target", target),
+        "capture": capture,
         "fps": fps,
         "mic": mic,
         "pid": state.get("pid"),
@@ -826,6 +871,8 @@ def _detached() -> dict:
 
 
 def _failed(state: dict, log: Path) -> str:
+    if state.get("error"):
+        return state["error"]
     code = state.get("exit_code")
     head = "ffmpeg exited" + (f" ({code})" if code is not None else "") + " before recording"
     tail = log_tail(log)
@@ -836,7 +883,7 @@ def stop(ctx: AppContext, *, force: bool = False) -> dict:
     """End the recording, wait for a playable file and report what it holds.
     --force kills ffmpeg, which leaves an MP4 with no index. JSON: path,
     duration_s, size_bytes, size_mb, video, audio (null: no sound), target,
-    started, stopped, exit_code, restored_windows, log (+ warning)."""
+    capture, started, stopped, exit_code, restored_windows, log (+ warning)."""
     path = state_file(ctx.name)
     state = read_state(path)
     if state is None:
@@ -895,6 +942,7 @@ def stop(ctx: AppContext, *, force: bool = False) -> dict:
         "video": facts["video"],
         "audio": facts["audio"],
         "target": state.get("target"),
+        "capture": state.get("capture"),
         "started": local_iso(state.get("started")),
         "stopped": local_iso(state.get("stopped")),
         "exit_code": state.get("exit_code"),
@@ -907,8 +955,8 @@ def stop(ctx: AppContext, *, force: bool = False) -> dict:
 def status(ctx: AppContext) -> dict:
     """Recording or not. A state file whose ffmpeg is gone (the window
     closed, the machine slept) is reported once as stale and removed.
-    JSON: recording, path, started, elapsed_s, target, pid - or recording:
-    false (+ stale, exit_code, path)."""
+    JSON: recording, path, started, elapsed_s, target, capture, pid - or
+    recording: false (+ stale, exit_code, path)."""
     path = state_file(ctx.name)
     state = read_state(path)
     if state is None:
@@ -929,6 +977,7 @@ def status(ctx: AppContext) -> dict:
         "started": local_iso(started),
         "elapsed_s": round(time.time() - started, 1),
         "target": state.get("target"),
+        "capture": state.get("capture"),
         "pid": state.get("pid"),
     }
 
@@ -976,6 +1025,8 @@ def supervise(path: Path) -> int:
     state = read_state(path)
     if state is None:
         return 2
+    if state.get("capture") == "wgc":
+        return _supervise_frames(path, state)
     stop = stop_file(path)
     with open(state["log"], "wb") as log:
         try:
@@ -1014,6 +1065,75 @@ def supervise(path: Path) -> int:
         write_state(path, state | {"exit_code": _signed(proc.returncode), "stopped": time.time()})
     stop.unlink(missing_ok=True)
     return 0
+
+
+def _supervise_frames(path: Path, state: dict) -> int:
+    """`supervise` for a "wgc" target: the window's frames come from
+    Windows.Graphics.Capture in this process and go to ffmpeg's stdin, at
+    the size the window had when the capture started. The stop file, or the
+    window closing, ends them; closing stdin then ends ffmpeg cleanly. A
+    capture that does not start (no first frame: a minimized window) is
+    written as `error`, which `start` reports."""
+    stop = stop_file(path)
+    state |= {"supervisor_pid": os.getpid()}
+    source = wgc.FrameSource(state["target"]["hwnd"], state["fps"])
+    with open(state["log"], "wb") as log:
+        try:
+            source.start()
+        except Exception as exc:  # noqa: BLE001 - the package's own errors too: start reports it
+            error = f"the window capture did not start: {exc}"
+            log.write(f"{error}\n".encode())
+            write_state(path, state | {"exit_code": -1, "error": error})
+            return 1
+        try:
+            target = state["target"] | {"width": source.width, "height": source.height}
+            argv = ffmpeg_argv(
+                state["ffmpeg"], target, state["path"], fps=state["fps"], mic=state["mic"]
+            )
+            state |= {"target": target, "argv": argv}
+            try:
+                proc = subprocess.Popen(
+                    argv,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=log,
+                    creationflags=_NO_WINDOW,
+                )
+            except OSError as exc:
+                log.write(f"could not start ffmpeg: {exc}\n".encode())
+                write_state(path, state | {"exit_code": -1})
+                return 1
+            state |= {"pid": proc.pid, "started": time.time()}
+            write_state(path, state)
+            pump(source, proc.stdin, lambda: stop.exists() or proc.poll() is not None)
+        finally:
+            source.stop()
+        with contextlib.suppress(OSError):
+            proc.stdin.close()
+        try:
+            proc.wait(STOP_GRACE)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+    if path.exists():
+        write_state(path, state | {"exit_code": _signed(proc.returncode), "stopped": time.time()})
+    stop.unlink(missing_ok=True)
+    return 0
+
+
+def pump(source, sink, done) -> int:
+    """Write the source's frames to `sink` until `done()`, the window closes
+    (`source.closed`) or the sink breaks (ffmpeg died). Returns the count."""
+    count = 0
+    for frame in source.frames():
+        if done() or source.closed:
+            break
+        try:
+            sink.write(frame)
+        except OSError:
+            break
+        count += 1
+    return count
 
 
 def _signed(code: int) -> int:

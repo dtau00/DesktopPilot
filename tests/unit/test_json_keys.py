@@ -352,6 +352,47 @@ def test_ui_keys_without_activate_take_no_foreground(fake_app, monkeypatch):
     assert seen == ["{Esc}"]
 
 
+@pytest.mark.windows("the supervisor's process creation flags; Windows.Graphics.Capture")
+@pytest.mark.parametrize(("live", "capture"), [("--live", "gdigrab"), ("--no-live", "wgc")])
+def test_record_start_status_stop(fake_app, monkeypatch, tmp_path, live, capture):
+    from desktoppilot.core import recording
+
+    from .test_recording import FakeSupervisor
+
+    tree, _ = fake_app
+    FakeSupervisor.fail = None
+    monkeypatch.setattr(recording, "find_ffmpeg", lambda: Path("ffmpeg.exe"))
+    monkeypatch.setattr(recording, "videos_dir", lambda: tmp_path)
+    monkeypatch.setattr(recording, "console_windows", lambda exclude: [])
+    monkeypatch.setattr(recording, "covering_windows", lambda rect, below, ignore: [])
+    monkeypatch.setattr(recording.subprocess, "Popen", FakeSupervisor)
+    monkeypatch.setattr(recording, "_main_window", lambda ctx: object())
+    monkeypatch.setattr(recording.ui, "_top_level_handle", lambda window: 42)
+    monkeypatch.setattr(recording.win32gui, "GetWindowText", lambda hwnd: "Fake")
+    monkeypatch.setattr(recording.ui, "activate", lambda window: None)
+    monkeypatch.setattr(recording.ui, "capture_origin", lambda window: (0, 0, 800, 600))
+    monkeypatch.setattr(recording.ui, "virtual_screen_rect", lambda: (0, 0, 1920, 1080))
+
+    payload = call(tree, "--no-shot", live, "record", "start", "r.mp4")
+    assert payload["capture"] == capture
+    keys = ["path", "target", "capture", "fps", "mic", "pid", "log", "minimized_windows"]
+    assert_contract(tree, ["record", "start"], payload, [*keys, "covering"])
+
+    monkeypatch.setattr(recording, "_alive", lambda pid, started=None: True)
+    payload = call(tree, "record", "status")
+    assert payload["capture"] == capture
+    keys = ["recording", "path", "started", "elapsed_s", "target", "capture", "pid"]
+    assert_contract(tree, ["record", "status"], payload, keys)
+
+    monkeypatch.setattr(recording, "_alive", lambda pid, started=None: False)
+    monkeypatch.setattr(recording, "probe", lambda path: recording.parse_probe({}))
+    payload = call(tree, "--no-shot", "record", "stop")
+    assert payload["capture"] == capture
+    keys = ["path", "duration_s", "size_bytes", "size_mb", "video", "audio", "target"]
+    keys += ["capture", "started", "stopped", "exit_code", "restored_windows", "log"]
+    assert_contract(tree, ["record", "stop"], payload, keys)
+
+
 def test_events_mark(fake_app, monkeypatch, tmp_path):
     from desktoppilot.core import winevents
 

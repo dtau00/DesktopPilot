@@ -218,7 +218,8 @@ writes through a writable Value (`via: Value`, `verified`), and
 neither they type the keys or use the clipboard, with that `warning`.
 `ui keys` gives the keys to the app's `keys` hooks first (`via`: the
 hook's route); with no hook that handles them it sends the real keys,
-with that `warning`. The JSON of these commands says `input` (`background` or `live`). The order: the option,
+with that `warning`. `record start` on Windows copies the window's own
+pixels (`capture: wgc`; see Recording). The JSON of these commands says `input` (`background` or `live`). The order: the option,
 then `PILOT_LIVE` (`1`/`0`, `true`/`false`, `yes`/`no`, any case), then
 the profile's `live`, then the default (live).
 `PILOT_<APP>_PID=N` (the profile name upper-cased, `-` as `_`:
@@ -294,10 +295,20 @@ that a cover is meant.
 
 - Needs ffmpeg: `winget install Gyan.FFmpeg`. A shell that was open during the
   install does not see the PATH change; `record` looks in winget's folders too.
-- By default the window is brought to the front and the **screen area under
-  it at start** is recorded (`target.rect`, `clipped` when cut to the screen),
-  so a moved or resized window is not followed and a window on top is in the
-  video. `--follow` finds the window by its exact title and tracks it, frame
+- In background mode (not `--live`) the window, or `--follow`, is copied
+  from **its own pixels** through Windows.Graphics.Capture (`capture: wgc`,
+  `target.kind: wgc`): it is not activated, a window on top is not in the
+  video, a moved window is followed, no terminal is minimized and no cover
+  check runs. The window must not be minimized at start. The frame size is
+  the window's size at start (`target.width`, `target.height`); a resized
+  window is cut or padded to it. A window minimized meanwhile repeats its
+  last frame; a closed window ends the recording, as with `--follow`.
+  `--full-screen`, `--region` and `--margin` copy the screen in both modes
+  (`capture: gdigrab`).
+- With `--live` the window is brought to the front and the **screen area
+  under it at start** is recorded (`capture: gdigrab`, `target.rect`,
+  `clipped` when cut to the screen), so a moved or resized window is not
+  followed and a window on top is in the video. `--follow` finds the window by its exact title and tracks it, frame
   size fixed at start, but what it draws through DirectComposition (Windows 11
   Notepad's tab strip and status bar, WebView2 panes) records black.
   `--full-screen` and `--region X,Y,W,H` (screen pixels) copy the screen.
@@ -320,7 +331,8 @@ that a cover is meant.
 - The mic is off. `--mic DEVICE` adds a DirectShow microphone; list the names
   with `ffmpeg -list_devices true -f dshow -i dummy`.
 - `start` returns once ffmpeg is writing the file. ffmpeg runs under a detached
-  supervisor, so `stop` works from any shell: it sends ffmpeg `q` and waits for
+  supervisor, so `stop` works from any shell: it sends ffmpeg `q` (with `wgc`,
+  the supervisor runs the capture and closes ffmpeg's input) and waits for
   a finished, playable MP4. `stop --force` kills ffmpeg; that file may not play.
 - `stop` reports the file: path, duration, resolution, fps, and audio or `null`
   when there is no sound.
@@ -332,7 +344,8 @@ that a cover is meant.
 
 On Linux (X11):
 
-- ffmpeg from apt (`sudo apt install ffmpeg`); `x11grab` copies `$DISPLAY`.
+- ffmpeg from apt (`sudo apt install ffmpeg`); `x11grab` copies `$DISPLAY`
+  in both modes (`capture: x11grab`): there is no window-only video capture.
   Videos is `xdg-user-dir VIDEOS`, else `~/Videos`.
   `--follow` records the window by its X id (its own pixels, no title bar).
 - `--mic` takes a PulseAudio source: `pactl list short sources`.
@@ -468,7 +481,7 @@ the same element on Linux.
 | `ui click --mode invoke` and the other patterns | UIA patterns | AT-SPI actions and interfaces: Invoke is the action `click`, `press`, `activate`, `jump`, `open` or `invoke` (a button, menu item or link: its first action); Toggle, SelectionItem and ExpandCollapse are actions too; Value is EditableText or Value. An element with an action but none of these patterns (a GTK3 menu-bar item: role `menu`) is clicked through its first action, which is what UIA's LegacyIAccessible DoDefaultAction is: `via: LegacyIAccessible` |
 | pointer and keys | SendInput; GetCursorPos | XTest, in the active keyboard layout; QueryPointer |
 | clipboard | Win32 clipboard | `xclip`, the CLIPBOARD selection, text only |
-| recording | gdigrab, DirectShow mic | `x11grab`, PulseAudio mic (see Recording) |
+| recording | gdigrab, Windows.Graphics.Capture (background), DirectShow mic | `x11grab`, PulseAudio mic (see Recording) |
 | `events` | event log, WER | journal, apport, systemd-coredump (see Events) |
 | state, sessions, shots | `%LOCALAPPDATA%\desktoppilot` | `$XDG_STATE_HOME/desktoppilot` (`~/.local/state/desktoppilot`) |
 | user profiles | `%LOCALAPPDATA%\desktoppilot\profiles` | `$XDG_CONFIG_HOME/desktoppilot/profiles` (`~/.config/desktoppilot/profiles`) |
