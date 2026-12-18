@@ -214,7 +214,9 @@ simulates a real user: the real pointer and keys, and a screen copy of what
 the user sees. With `--live`, `ui click SEL` (mode auto) brings the window
 to the front and clicks with the real pointer, as a user does; a pattern
 acts only when the element has no on-screen rect (`--mode invoke` stays
-patterns only). `ui type` and `ui keys` type real keys. In the background, `shot` and the failure
+patterns only). A split element (a SplitButton, or an element with both
+Invoke and ExpandCollapse) takes Invoke first, because the centre of its
+rect can be the menu arrow; the pointer acts only when Invoke fails. `ui type` and `ui keys` type real keys. In the background, `shot` and the failure
 screenshot print the target's own window (`shot` says `capture: window`), and
 the desktop or a blank print is a screen copy. `ui click SEL` un-minimizes
 without the foreground and tries ExpandCollapse and LegacyIAccessible after

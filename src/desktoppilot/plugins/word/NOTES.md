@@ -44,7 +44,9 @@ to Word.
   real pointer. A double-click, `--at`, `ui hover` and `ui activate` always
   take the foreground, with that `warning`. With `--live`, `ui click` brings
   Word to the front and clicks with the real pointer; `--mode invoke` stays
-  a pattern click.
+  a pattern click. A split button (Track Changes: a SplitButton with Invoke
+  and ExpandCollapse) takes Invoke even with `--live`: the centre of its
+  rect is the menu arrow, so a pointer click opens the menu.
 - **`ribbon click` JSON has no `input` key.** `clicked_via: mouse` means the
   real pointer.
 - **`{PGDN}` and `ui scroll` do not scroll the document.** Scroll over COM.

@@ -1211,6 +1211,59 @@ def test_live_auto_with_nothing_to_act_on_fails(real_input, pointer):
     assert pointer == []
 
 
+class SplitButton(Expander):
+    """A SplitButton: the centre of its rect is the menu arrow."""
+
+    ControlTypeName = "SplitButtonControl"
+
+
+class RefusingSplitButton(SplitButton):
+    """A SplitButton whose Invoke fails."""
+
+    def GetInvokePattern(self):
+        def refuse(pattern):
+            raise OSError("access denied")
+
+        return type("Pattern", (), {"Invoke": refuse})()
+
+
+def test_live_auto_invokes_a_split_button_and_does_not_click_its_centre(real_input, pointer):
+    control = SplitButton(COLLAPSED, patterns=["Invoke", "ExpandCollapse", "LegacyIAccessible"])
+    assert ui.click(control, ctx=app_ctx(True)) == "Invoke"
+    assert control.calls == ["Invoke"]
+    assert real_input == ["activate"] and pointer == []
+
+
+def test_live_auto_invokes_a_split_button_type_with_only_invoke(real_input, pointer):
+    control = SplitButton(COLLAPSED, patterns=["Invoke"])
+    assert ui.click(control, ctx=app_ctx(True)) == "Invoke"
+    assert pointer == []
+
+
+def test_live_auto_invokes_a_button_that_also_expands(real_input, pointer):
+    control = Expander(COLLAPSED, patterns=["Invoke", "ExpandCollapse"])
+    assert ui.click(control, ctx=app_ctx(True)) == "Invoke"
+    assert control.calls == ["Invoke"] and pointer == []
+
+
+def test_live_auto_clicks_an_expander_without_invoke_with_the_pointer(real_input, pointer):
+    control = Expander(COLLAPSED, patterns=["ExpandCollapse", "LegacyIAccessible"])
+    assert ui.click(control, ctx=app_ctx(True)) == "mouse"
+    assert control.calls == [] and len(pointer) == 1
+
+
+def test_live_auto_clicks_a_split_button_whose_invoke_fails_with_the_pointer(real_input, pointer):
+    control = RefusingSplitButton(COLLAPSED, patterns=["ExpandCollapse"])
+    assert ui.click(control, ctx=app_ctx(True)) == "mouse"
+    assert pointer == [(140, 215, "left", False)]
+
+
+def test_background_auto_still_invokes_a_split_button(real_input, pointer):
+    control = SplitButton(COLLAPSED, patterns=["Invoke", "ExpandCollapse"])
+    assert ui.click(control, ctx=app_ctx(False)) == "Invoke"
+    assert real_input == [] and pointer == []
+
+
 def test_live_invoke_mode_still_uses_the_pattern(real_input, pointer):
     control = Expander(COLLAPSED, patterns=["Invoke"])
     assert ui.click(control, ctx=app_ctx(True), mode="invoke") == "Invoke"
