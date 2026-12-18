@@ -29,7 +29,7 @@ import typer
 import win32clipboard
 
 from desktoppilot import cli
-from desktoppilot.core import recording, winevents
+from desktoppilot.core import policy, recording, winevents
 from desktoppilot.core.errors import PilotError
 from desktoppilot.plugins.word import session
 
@@ -657,7 +657,11 @@ def test_record_start_status_stop_and_gif_twice(word, opened, scratch):
         started = start_recording(movie)
         try:
             target = started["target"]
-            assert target["kind"] == "window" and target["hwnd"] == word["hwnd"]
+            # Background records the window itself (wgc); live records its screen area.
+            live = policy.resolve_live(None, os.environ.get(policy.ENV_VAR), None)
+            assert target["kind"] == ("window" if live else "wgc"), target
+            assert target["hwnd"] == word["hwnd"]
+            assert started["capture"] == ("gdigrab" if live else "wgc"), started
             assert started["mic"] is None and Path(started["path"]) == movie.resolve()
             assert ok("record", "status")["recording"] is True
             time.sleep(2)
