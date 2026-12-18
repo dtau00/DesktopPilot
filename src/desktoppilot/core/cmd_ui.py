@@ -6,7 +6,7 @@ import time
 
 import typer
 
-from . import apps, fallback, imaging, ui
+from . import apps, fallback, imaging, policy, ui
 from .commands import SELECTOR_HELP, app_context, run, run_for, usage
 from .profiles import DEFAULT_ROOT_DEPTH, Profile
 
@@ -136,7 +136,7 @@ def ui_group(profile: Profile | None) -> typer.Typer:
             False, "--allow-disabled", help="Click the element even when it is disabled."
         ),
     ):
-        """Click through an accessibility pattern (UIA, or its AT-SPI action), or the pointer if it has none. --at X,Y clicks a screen point after the agent has read a screenshot. A disabled element is refused (Disabled) unless --allow-disabled. JSON: clicked (the selector), via, element - or with --at: clicked (null), point \\[x, y], relative, via, fallback (coordinates)."""
+        """Click through an accessibility pattern (UIA, or its AT-SPI action), or the pointer if it has none. --at X,Y clicks a screen point after the agent has read a screenshot. A disabled element is refused (Disabled) unless --allow-disabled. In background (--no-live) auto tries Invoke, SelectionItem, Toggle, ExpandCollapse, then LegacyIAccessible, and takes the pointer only when all fail (with warning). JSON: clicked (the selector), via (Invoke|SelectionItem|Toggle|ExpandCollapse|LegacyIAccessible|mouse), element, input (background|live) (+ warning when background mode fell back to the pointer) - or with --at: clicked (null), point \\[x, y], relative, via, fallback (coordinates)."""
 
         def coordinates():
             actx = app_context(ctx)
@@ -163,9 +163,10 @@ def ui_group(profile: Profile | None) -> typer.Typer:
                 return _find(ctx, selector, timeout=left, hidden=hidden, depth=depth)
 
             control = find()
+            actx = app_context(ctx)
             how = ui.click(
                 control,
-                ctx=app_context(ctx),
+                ctx=actx,
                 mode=mode,
                 button=button,
                 double=double,
@@ -173,7 +174,13 @@ def ui_group(profile: Profile | None) -> typer.Typer:
                 timeout=deadline - time.monotonic(),
                 refind=find,
             )
-            return {"clicked": selector, "via": how, "element": ui.describe(control)}
+            result = {"clicked": selector, "via": how, "element": ui.describe(control)}
+            if policy.is_live(actx) or mode == "mouse":
+                result["input"] = "live"  # asked for: no fallback to warn about
+                return result
+            if how != "mouse":
+                return policy.note_background(result)
+            return policy.note(actx, "ui click", result, "ui click")
 
         if at is not None and selector is not None:
             run(lambda: usage("--at and a SELECTOR are mutually exclusive"))

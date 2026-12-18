@@ -12,6 +12,7 @@ import pytest
 
 from desktoppilot.core import ui
 from desktoppilot.core.errors import NotPresent, PilotError, Timeout, WalkCut
+from desktoppilot.core.native import auto, win32con
 
 from .compat import COMError
 
@@ -963,3 +964,157 @@ def test_a_dwell_ends_early_when_something_else_moves_the_pointer(cursor, monkey
     start = time.monotonic()
     assert ui.hover_point(5, 6, dwell=10)["held"] is False
     assert time.monotonic() - start < 2
+
+
+# ------------------------------------------------------- background click
+
+
+class Expander(OwnedControl):
+    """An OwnedControl that can also offer ExpandCollapse, in a given state."""
+
+    def __init__(self, state, **kwargs):
+        super().__init__(**kwargs)
+        self.state = state
+
+    def GetExpandCollapsePattern(self):
+        if "ExpandCollapse" not in self.patterns:
+            raise AttributeError("ExpandCollapse")
+        control = self
+
+        class Pattern:
+            ExpandCollapseState = control.state
+
+            def Expand(self, waitTime=0):
+                control.calls.append("Expand")
+
+            def Collapse(self, waitTime=0):
+                control.calls.append("Collapse")
+
+        return Pattern()
+
+
+@pytest.fixture
+def real_input(monkeypatch) -> list[str]:
+    """The real activate and restore, with every way to real input recorded."""
+    from desktoppilot.core import actions
+
+    seen: list[str] = []
+    monkeypatch.setattr(ui, "activate_app", REAL_ACTIVATE_APP)
+    monkeypatch.setattr(ui, "restore_app", REAL_RESTORE_APP)
+    monkeypatch.setattr(ui, "_send_input", lambda inputs: seen.append("send_input"))
+    monkeypatch.setattr(ui, "activate", lambda control: seen.append("activate"))
+    monkeypatch.setattr(actions, "activate", lambda control: seen.append("activate"))
+    monkeypatch.setattr(ui.win32gui, "IsIconic", lambda hwnd: False)
+    return seen
+
+
+def app_ctx(live: bool):
+    from desktoppilot.core.registry import AppContext, Registry
+
+    return AppContext(name="desktop", profile=None, registry=Registry(), live=live)
+
+
+COLLAPSED, EXPANDED, LEAF = (
+    auto.ExpandCollapseState.Collapsed,
+    auto.ExpandCollapseState.Expanded,
+    auto.ExpandCollapseState.LeafNode,
+)
+
+
+def test_background_invoke_takes_no_foreground_and_no_pointer(real_input, pointer):
+    control = Expander(COLLAPSED, patterns=["Invoke", "LegacyIAccessible"])
+    assert ui.click(control, ctx=app_ctx(False)) == "Invoke"
+    assert control.calls == ["Invoke"]
+    assert control.window.calls == []
+    assert real_input == [] and pointer == []
+
+
+@pytest.mark.parametrize(("state", "action"), [(COLLAPSED, "Expand"), (EXPANDED, "Collapse")])
+def test_background_expands_a_closed_expander_and_collapses_an_open_one(
+    state, action, real_input, pointer
+):
+    control = Expander(state, patterns=["ExpandCollapse", "LegacyIAccessible"])
+    assert ui.click(control, ctx=app_ctx(False)) == "ExpandCollapse"
+    assert control.calls == [action]
+    assert control.window.calls == [] and real_input == [] and pointer == []
+
+
+def test_background_skips_a_leaf_expander_for_legacy(real_input, pointer):
+    control = Expander(LEAF, patterns=["ExpandCollapse", "LegacyIAccessible"])
+    assert ui.click(control, ctx=app_ctx(False)) == "LegacyIAccessible"
+    assert control.calls == ["LegacyIAccessible"]
+    assert pointer == []
+
+
+def test_background_takes_legacy_before_the_pointer(real_input, pointer):
+    control = Expander(COLLAPSED, patterns=["LegacyIAccessible"])
+    assert ui.click(control, ctx=app_ctx(False)) == "LegacyIAccessible"
+    assert control.calls == ["LegacyIAccessible"]
+    assert control.window.calls == [] and pointer == []
+
+
+@pytest.mark.parametrize("ctx", [None, "live"])
+def test_live_mode_keeps_the_pointer_before_legacy_and_expand(ctx, real_input, pointer):
+    control = Expander(COLLAPSED, patterns=["ExpandCollapse", "LegacyIAccessible"])
+    assert ui.click(control, ctx=app_ctx(True) if ctx else None) == "mouse"
+    assert control.calls == []
+    assert len(pointer) == 1
+
+
+def test_background_with_no_pattern_activates_and_takes_the_pointer(real_input, pointer):
+    control = Expander(COLLAPSED, patterns=[])
+    assert ui.click(control, ctx=app_ctx(False)) == "mouse"
+    assert real_input == ["activate"]
+    assert pointer == [(140, 215, "left", False)]
+
+
+def test_background_with_nothing_to_act_on_fails():
+    with pytest.raises(PilotError, match="no way to click"):
+        ui.click(StubControl(offscreen=True), ctx=app_ctx(False), activate=False)
+
+
+def test_background_mouse_mode_takes_the_pointer(real_input, pointer):
+    control = Expander(COLLAPSED, patterns=["Invoke"])
+    assert ui.click(control, ctx=app_ctx(False), mode="mouse") == "mouse"
+    assert control.calls == []
+    assert real_input == ["activate"] and len(pointer) == 1
+
+
+def test_background_invoke_mode_does_not_expand(real_input):
+    """invoke mode is unchanged: strong patterns, then LegacyIAccessible."""
+    control = Expander(COLLAPSED, patterns=["ExpandCollapse"])
+    with pytest.raises(PilotError, match="no usable UIA pattern"):
+        ui.click(control, ctx=app_ctx(False), mode="invoke")
+    assert control.calls == []
+
+
+def _record_show(monkeypatch) -> list[tuple]:
+    shown: list[tuple] = []
+    monkeypatch.setattr(ui.win32gui, "IsIconic", lambda hwnd: hwnd == 7)
+    monkeypatch.setattr(ui.win32gui, "ShowWindow", lambda hwnd, cmd: shown.append((hwnd, cmd)))
+    return shown
+
+
+def test_background_restores_a_minimized_window_without_the_foreground(real_input, monkeypatch):
+    shown = _record_show(monkeypatch)
+    control = Expander(COLLAPSED, patterns=["Invoke"])
+    assert ui.click(control, ctx=app_ctx(False)) == "Invoke"
+    assert shown == [(7, win32con.SW_SHOWNOACTIVATE)]
+    assert control.window.calls == []
+
+
+def test_live_mode_restores_a_minimized_window_with_set_active(real_input, monkeypatch):
+    shown = _record_show(monkeypatch)
+    control = Expander(COLLAPSED, patterns=["Invoke"])
+    assert ui.click(control, ctx=app_ctx(True)) == "Invoke"
+    assert shown == []
+    assert control.window.calls == ["SetActive"]
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_a_window_that_is_not_minimized_is_left_alone(live, real_input, monkeypatch):
+    shown: list[tuple] = []
+    monkeypatch.setattr(ui.win32gui, "ShowWindow", lambda hwnd, cmd: shown.append((hwnd, cmd)))
+    control = Expander(COLLAPSED, patterns=["Invoke"])
+    assert ui.click(control, ctx=app_ctx(live)) == "Invoke"
+    assert shown == [] and control.window.calls == []

@@ -205,7 +205,11 @@ app: roots `desktop`, `win:NAME`, `focus`, `dialog`, and no `app` group.
 and a screen copy of what the user sees. `--no-live` works in the
 background, without the user's pointer and keyboard; `shot` and the failure
 screenshot print the target's own window (`shot` says `capture: window`), and
-the desktop or a blank print is a screen copy. The order: the option,
+the desktop or a blank print is a screen copy. `ui click SEL` un-minimizes
+without the foreground and tries ExpandCollapse and LegacyIAccessible after
+the strong patterns; it takes the pointer only when all fail, and says so
+(`input: live` and a `warning`). Its JSON says `input` (`background` or
+`live`). The order: the option,
 then `PILOT_LIVE` (`1`/`0`, `true`/`false`, `yes`/`no`, any case), then
 the profile's `live`, then the default (live).
 `PILOT_<APP>_PID=N` (the profile name upper-cased, `-` as `_`:

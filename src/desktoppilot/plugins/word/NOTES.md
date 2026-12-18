@@ -25,6 +25,9 @@ to Word.
 - **Every UIA query grows WINWORD**, and only a restart gives it back.
 - **`shot` copies the screen.** Run `ui activate` first; check `occluded`.
   With `--no-live` it prints the window instead; check `capture` and `warning`.
+- **`ui click` with `--no-live` keeps the user's foreground.** It uses a
+  pattern, ExpandCollapse or LegacyIAccessible; a `warning` (and
+  `input: live`) means it fell back to the real pointer.
 - **`{PGDN}` and `ui scroll` do not scroll the document.** Scroll over COM.
 - **A disconnect during Word's `Quit` is success**, not a crash.
 - **Paths past MAX_PATH break Word.** Keep documents near the drive root.
