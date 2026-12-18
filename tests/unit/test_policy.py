@@ -210,3 +210,48 @@ def test_cli_bad_env_value_is_a_json_error(monkeypatch):
     payload = json.loads(result.output)
     assert payload["error"] == "PilotError"
     assert "PILOT_LIVE" in payload["message"]
+
+
+# ------------------------------------------------------------ pytest option
+
+
+LIVE_TEST = """
+def test_live(pilot):
+    assert pilot.live is {expected}
+"""
+
+
+@pytest.mark.parametrize(
+    ("option", "env", "expected"),
+    [
+        ("--pilot-live", "0", True),
+        ("--pilot-no-live", "1", False),
+        (None, "0", False),
+        (None, "1", True),
+        (None, None, policy.DEFAULT_LIVE),
+    ],
+    ids=["live-beats-env", "no-live-beats-env", "env-off", "env-on", "default"],
+)
+def test_the_pytest_option_sets_the_live_switch(pytester, monkeypatch, option, env, expected):
+    from desktoppilot.core import pytest_plugin
+
+    monkeypatch.setattr(pytest_plugin, "_watch", lambda name: None)
+    monkeypatch.setattr(pytest_plugin.apps, "pids", lambda profile: [])
+    monkeypatch.setattr(pytest_plugin.apps, "launched_here", lambda profile: True)
+    monkeypatch.setattr(pytest_plugin.dialogs, "close_all", lambda pids, **k: [])
+    if env is not None:
+        monkeypatch.setenv(policy.ENV_VAR, env)
+    pytester.makepyfile(LIVE_TEST.format(expected=expected))
+    args = ["--app", PLAIN_APP, "-p", "no:cacheprovider", *([option] if option else [])]
+    pytester.inline_run(*args).assertoutcome(passed=1)
+
+
+@pytest.mark.parametrize(
+    ("option", "expected"), [(None, False), (True, True), (False, False)], ids=str
+)
+def test_the_pytest_context_falls_back_to_the_profile(monkeypatch, option, expected):
+    from desktoppilot.core import pytest_plugin
+
+    profile = Profile(name="myapp", exe=["myapp.exe"], live=False)
+    monkeypatch.setattr(pytest_plugin.profiles, "load", lambda name: profile)
+    assert pytest_plugin.app_context("myapp", live=option).live is expected

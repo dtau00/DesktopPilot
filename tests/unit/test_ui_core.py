@@ -1412,3 +1412,107 @@ def test_live_copy_uses_the_clipboard_even_with_a_pattern(ctx, clipboard):
     box = TextBox(document="the document")
     assert ui.copy_text(box, ctx=ctx) == "copied"
     assert clipboard == ["{Ctrl}a", "{Ctrl}c"]
+
+
+# ------------------------------------------------------------ background keys
+
+
+@pytest.fixture
+def sent(monkeypatch, tmp_path) -> list[str]:
+    """Every SendKeys string and every activate, in order; the journal goes
+    to a temp folder."""
+    from desktoppilot.core import paths
+
+    seen: list[str] = []
+    monkeypatch.setattr(paths, "SESSION_DIR", tmp_path / "sessions")
+    monkeypatch.setattr(ui.auto, "SendKeys", lambda text, **k: seen.append(text))
+    monkeypatch.setattr(ui, "activate_app", lambda ctx, *a, **k: seen.append("activate"))
+    return seen
+
+
+def keys_ctx(live: bool, *hooks):
+    ctx = app_ctx(live)
+    for fn in hooks:
+        ctx.registry.hook("keys", fn, for_app=ctx.name)
+    return ctx
+
+
+def live_inputs(ctx) -> list[dict]:
+    from desktoppilot.core import fallback
+
+    return [e for e in fallback.events(ctx.name) if e["kind"] == "live_input"]
+
+
+def test_background_keys_handled_by_a_hook_send_no_keys(sent):
+    calls: list[tuple] = []
+    box = TextBox()
+
+    def hook(ctx, keys, control):
+        calls.append((ctx, keys, control))
+        return "Shortcut"
+
+    ctx = keys_ctx(False, hook)
+    done = ui.send_keys("{Ctrl}s", control=box, ctx=ctx, activate=True)
+    assert done == {"via": "Shortcut", "input": "background"}
+    assert calls == [(ctx, "{Ctrl}s", box)]
+    assert sent == [] and box.calls == [] and live_inputs(ctx) == []
+
+
+def test_background_keys_no_hook_handles_send_real_keys_and_warn(sent):
+    ctx = keys_ctx(False, lambda ctx, keys, control: None)
+    done = ui.send_keys("{Esc}", ctx=ctx, activate=True)
+    assert done["via"] == "keys" and done["input"] == "live"
+    assert "ui keys" in done["warning"] and "--live" in done["warning"]
+    assert sent == ["activate", "{Esc}"]
+    assert [e["command"] for e in live_inputs(ctx)] == ["ui keys"]
+
+
+def test_background_keys_with_no_hook_at_all_send_real_keys_and_warn(sent):
+    ctx = keys_ctx(False)
+    done = ui.send_keys("{Esc}", ctx=ctx, command="ribbon keys")
+    assert done["input"] == "live" and "warning" in done
+    assert sent == ["{Esc}"]
+    assert [e["command"] for e in live_inputs(ctx)] == ["ribbon keys"]
+
+
+def test_background_keys_first_hook_that_handles_wins(sent):
+    order: list[str] = []
+
+    def declines(ctx, keys, control):
+        order.append("declines")
+
+    def handles(ctx, keys, control):
+        order.append("handles")
+        return "Accelerator"
+
+    def never(ctx, keys, control):
+        order.append("never")
+        return "Other"
+
+    done = ui.send_keys("{Alt}f", ctx=keys_ctx(False, declines, handles, never))
+    assert done["via"] == "Accelerator"
+    assert order == ["declines", "handles"] and sent == []
+
+
+def test_background_keys_into_a_control_focus_it_not_the_window(sent):
+    box = TextBox()
+    ui.send_keys("{Enter}", control=box, ctx=keys_ctx(False), activate=True)
+    assert box.calls == ["focus"] and sent == ["{Enter}"]
+
+
+@pytest.mark.parametrize("live_ctx", [None, True], ids=["no-ctx", "live"])
+def test_live_keys_ask_no_hook_and_do_not_warn(live_ctx, sent):
+    def hook(ctx, keys, control):
+        pytest.fail("a keys hook ran in live mode")
+
+    ctx = None if live_ctx is None else keys_ctx(True, hook)
+    done = ui.send_keys("{Ctrl}s", ctx=ctx, activate=True)
+    assert done == {"via": "keys", "input": "live"}
+    assert sent == ["activate", "{Ctrl}s"]
+    if ctx is not None:
+        assert live_inputs(ctx) == []
+
+
+def test_live_keys_without_activate_take_no_foreground(sent):
+    ui.send_keys("{Esc}", ctx=keys_ctx(True))
+    assert sent == ["{Esc}"]

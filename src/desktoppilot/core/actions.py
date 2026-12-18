@@ -410,15 +410,40 @@ def type_text(
     return {"via": "keys"}
 
 
-def send_keys(keys: str, *, control=None) -> None:
+def send_keys(
+    keys: str,
+    *,
+    control=None,
+    ctx: AppContext | None = None,
+    activate: bool = False,
+    command: str = "ui keys",
+) -> dict:
     """uiautomation key syntax, e.g. '{Ctrl}s', '{Enter}'.
 
     The caller names the focus target: always activating the main window
-    silently sends a panel's shortcut to the wrong place.
-    """
+    silently sends a panel's shortcut to the wrong place. With no control,
+    `activate` brings the app's main window forward before the keys.
+
+    In background mode (`ctx.live` False) each `keys` hook of the app gets
+    the keys first, `fn(ctx, keys, control)`; the first one that returns a
+    route name has done the work without real keys: {"via": route, "input":
+    "background"}. With no such hook the real keys are sent, and the result
+    has a `warning` and the journal a `live_input` line under `command`. Live
+    mode sends the keys and asks no hook. The keys route is {"via": "keys",
+    "input": "live"}."""
+    from . import policy  # policy imports fallback, which imports ui
+
+    if not policy.is_live(ctx):
+        for fn in ctx.registry.hooks_for(ctx.name, "keys"):
+            route = fn(ctx, keys, control)
+            if route:
+                return policy.note_background({"via": route})
     if control is not None:
         control.SetFocus()
+    elif activate:
+        ui.activate_app(ctx)
     auto.SendKeys(keys, waitTime=0.05)
+    return policy.note(ctx, command, {"via": "keys"}, command)
 
 
 def set_value(control, text: str, *, ctx: AppContext | None = None, activate: bool = True) -> dict:

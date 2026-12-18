@@ -315,12 +315,41 @@ def test_ui_read_without_copy_has_no_input(fake_app, monkeypatch, live):
     assert_contract(tree, ["ui", "read"], payload, ["selector", "via", "text"])
 
 
-def test_ui_keys(fake_app, monkeypatch):
+@pytest.mark.parametrize(
+    ("live", "route", "via", "warned"),
+    [
+        ("--no-live", "Shortcut", "Shortcut", False),
+        ("--no-live", None, "keys", True),
+        ("--live", "Shortcut", "keys", False),
+    ],
+)
+def test_ui_keys(fake_app, monkeypatch, live, route, via, warned):
+    """A keys hook that handles the keys in background mode sends none; with
+    no such hook, or in live mode, the real keys go, and only background
+    mode warns and writes a journal line."""
+    reg = Registry()
+    reg.hook("keys", lambda ctx, keys, control: route, for_app="fake")
+    tree = commands.build_app_cli("fake", Profile(name="fake", exe=["fake.exe"]), reg)
+    seen: list[str] = []
+    monkeypatch.setattr(ui, "activate_app", lambda *a, **k: seen.append("activate"))
+    monkeypatch.setattr(ui.auto, "SendKeys", lambda keys, **k: seen.append(keys))
+    payload = call(tree, "--no-shot", live, "ui", "keys", "{Esc}")
+    assert payload["via"] == via
+    assert seen == ([] if via != "keys" else ["activate", "{Esc}"])
+    assert payload["input"] == ("live" if via == "keys" else "background")
+    assert ("warning" in payload) is warned
+    assert live_inputs() == (1 if warned else 0)
+    keys = ["keys", "into", "via", "input", *(["warning"] if warned else [])]
+    assert_contract(tree, ["ui", "keys"], payload, keys)
+
+
+def test_ui_keys_without_activate_take_no_foreground(fake_app, monkeypatch):
     tree, _ = fake_app
-    monkeypatch.setattr(ui, "activate_app", lambda *a, **k: None)
-    monkeypatch.setattr(ui, "send_keys", lambda keys, control=None: None)
-    payload = call(tree, "ui", "keys", "{Esc}")
-    assert_contract(tree, ["ui", "keys"], payload, ["keys", "into", "via"])
+    seen: list[str] = []
+    monkeypatch.setattr(ui, "activate_app", lambda *a, **k: seen.append("activate"))
+    monkeypatch.setattr(ui.auto, "SendKeys", lambda keys, **k: seen.append(keys))
+    call(tree, "--no-shot", "--live", "ui", "keys", "{Esc}", "--no-activate")
+    assert seen == ["{Esc}"]
 
 
 def test_events_mark(fake_app, monkeypatch, tmp_path):

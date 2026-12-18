@@ -1160,3 +1160,74 @@ def test_a_pane_lookup_walks_the_frame_once(frame):
     with pytest.raises(NotPresent):
         roots.task_pane(ADDIN_CTX, "Task List", timeout=1)
     assert reads == ["sample - Word", "MsoDockTop", "MsoDockLeft"]
+
+
+# ------------------------------------------------------------- live switch
+
+
+class Tab:
+    """A TabItem whose SelectionItem pattern is missing or refuses."""
+
+    def GetSelectionItemPattern(self):
+        raise AttributeError("GetSelectionItemPattern")
+
+
+@pytest.fixture
+def ribbon_input(monkeypatch) -> list:
+    seen: list = []
+    monkeypatch.setattr(ui, "activate_app", lambda ctx, *a, **k: seen.append("activate"))
+    monkeypatch.setattr(
+        ui, "click", lambda control, **k: seen.append(("click", k["activate"])) or "Invoke"
+    )
+    monkeypatch.setattr(ui, "send_keys", lambda keys, **k: seen.append(("keys", keys, k)) or {})
+    return seen
+
+
+def word_ctx(live: bool) -> AppContext:
+    return AppContext(name="word", profile=None, registry=Registry(), live=live)
+
+
+def test_select_tab_in_background_does_not_activate_word(ribbon_input):
+    assert roots.select_tab(word_ctx(False), Tab()) == "Invoke"
+    assert ribbon_input == [("click", True)]
+
+
+def test_select_tab_in_live_mode_activates_word_first(ribbon_input):
+    roots.select_tab(word_ctx(True), Tab())
+    assert ribbon_input == ["activate", ("click", False)]
+
+
+@pytest.mark.parametrize("live", [True, False], ids=["live", "background"])
+def test_ribbon_keys_go_through_send_keys_with_the_context(ribbon_input, live):
+    ctx = word_ctx(live)
+    roots.send_keys(ctx, "{Alt}f")
+    assert ribbon_input == [
+        ("keys", "{Alt}f", {"ctx": ctx, "activate": True, "command": "ribbon keys"})
+    ]
+
+
+@pytest.mark.parametrize("live", [True, False], ids=["live", "background"])
+def test_ribbon_keys_with_no_keys_hook_activate_word_then_send(monkeypatch, tmp_path, live):
+    from desktoppilot.core import paths
+
+    seen: list[str] = []
+    monkeypatch.setattr(paths, "SESSION_DIR", tmp_path / "sessions")
+    monkeypatch.setattr(ui, "activate_app", lambda ctx, *a, **k: seen.append("activate"))
+    monkeypatch.setattr(ui.auto, "SendKeys", lambda text, **k: seen.append(text))
+    done = roots.send_keys(word_ctx(live), "{Esc}")
+    assert seen == ["activate", "{Esc}"]
+    assert done["input"] == "live" and ("warning" in done) is not live
+
+
+@pytest.mark.parametrize("live", [True, False], ids=["live", "background"])
+def test_ribbon_click_lets_the_click_restore_word_only_in_background(
+    ribbon_input, monkeypatch, live
+):
+    from desktoppilot.plugins.word import ribbon
+
+    panel = Fake("Pane", "Lower Ribbon", [Fake("Button", "Go")])
+    monkeypatch.setattr(ribbon, "open_tab", lambda ctx, name, **k: panel)
+    monkeypatch.setattr(ui, "describe", lambda control, **k: {})
+    result = roots.ribbon_click(word_ctx(live), "Home>Go", timeout=2.0)
+    assert result["clicked_via"] == "Invoke"
+    assert ribbon_input == [("click", not live)]
