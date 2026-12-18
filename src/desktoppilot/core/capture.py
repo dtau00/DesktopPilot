@@ -30,10 +30,15 @@ def window_origin(ctx: AppContext) -> tuple[int, int]:
     return left, top
 
 
-def screenshot(control, path: str | Path) -> Path:
+def screenshot(control, path: str | Path, ctx: AppContext | None = None) -> Path:
+    """A plain shot of `control` saved as `path`: in background mode the
+    window's own pixels (`window_capture`), else a screen copy."""
     target = Path(path).expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
-    if not WINDOWS:
+    window, _ = ui.window_capture(ctx, control)
+    if window is not None:
+        window[0].save(target)
+    elif not WINDOWS:
         ui.capture_rect(*ui.capture_origin(control)).save(target)
     elif not control.CaptureToImage(str(target)):
         raise PilotError("screenshot failed: " + str(target))
@@ -106,6 +111,30 @@ def capture_rect(left: int, top: int, width: int, height: int) -> Image.Image:
 
 
 BLANK_IMAGE = "window capture returned a blank image"
+
+
+def is_desktop(control) -> bool:
+    """Whether `control` is the desktop itself, which has no window of its own
+    to print."""
+    handle = control.NativeWindowHandle
+    return bool(handle) and handle == win32gui.GetDesktopWindow()
+
+
+def window_capture(
+    ctx: AppContext | None, control
+) -> tuple[tuple[Image.Image, tuple[int, int]] | None, str | None]:
+    """How a shot of `control` is taken, as (window, warning). In background
+    mode `window` is `window_image(control)`; it is None for a screen copy:
+    live mode, the desktop, a platform with no window-only copy, or a window
+    capture that failed, which also gives a `warning`."""
+    from . import policy  # policy imports fallback, which imports ui
+
+    if policy.is_live(ctx) or ui.is_desktop(control):
+        return None, None
+    try:
+        return ui.window_image(control), None
+    except PilotError as exc:
+        return None, f"window capture failed ({exc}); took a screen copy instead"
 
 
 def window_image(control) -> tuple[Image.Image, tuple[int, int]] | None:

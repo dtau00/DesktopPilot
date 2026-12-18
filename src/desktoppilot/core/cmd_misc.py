@@ -132,23 +132,32 @@ def take_shot(actx: AppContext, selector: str, region, zoom, grid):
     control = ui.find(selector, actx)
     if ui.is_minimized(control):
         raise PilotError(f"{selector!r} is minimized; `ui activate` it first")
-    plan = imaging.plan(ui.capture_origin(control), box, factor, ui.virtual_screen_rect())
-    image, grid_info = imaging.render(ui.capture_rect(*plan.origin, *plan.size), plan, step)
+    window, warning = ui.window_capture(actx, control)
+    if window is None:
+        plan = imaging.plan(ui.capture_origin(control), box, factor, ui.virtual_screen_rect())
+        source = ui.capture_rect(*plan.origin, *plan.size)
+    else:
+        printed, (left, top) = window
+        plan = imaging.plan((left, top, *printed.size), box, factor, ui.virtual_screen_rect())
+        x, y = plan.origin[0] - left, plan.origin[1] - top
+        source = printed.crop((x, y, x + plan.size[0], y + plan.size[1]))
+    image, grid_info = imaging.render(source, plan, step)
     screen_rect = (*plan.origin, *plan.size)
-    return (
-        image,
-        plan,
-        {
-            "origin": list(plan.origin),
-            "size": list(plan.size),
-            "scale": plan.scale,
-            "image_size": list(image.size),
-            "resample": plan.resample,
-            "clipped": plan.clipped,
-            "occluded": ui.is_occluded(control, screen_rect),
-            "grid": grid_info,
-        },
-    )
+    payload = {
+        "origin": list(plan.origin),
+        "size": list(plan.size),
+        "scale": plan.scale,
+        "image_size": list(image.size),
+        "resample": plan.resample,
+        "clipped": plan.clipped,
+        # A window print holds only the window: nothing on top can show.
+        "occluded": window is None and ui.is_occluded(control, screen_rect),
+        "capture": "screen" if window is None else "window",
+        "grid": grid_info,
+    }
+    if warning:
+        payload["warning"] = warning
+    return image, plan, payload
 
 
 def save_shot(actx: AppContext, command: str, image, plan, destination: str, frame: Frame) -> str:
@@ -248,7 +257,7 @@ def add_single_commands(root: typer.Typer) -> None:
             help="Lines every STEP screen px, each crossing labelled 'X,Y' for ui click --at.",
         ),
     ):
-        """Screenshot a window or a single control, optionally cropped, zoomed and gridded. A shot is a copy of the screen: a window on top of the target is in it (occluded says so), and a minimized target is refused. JSON: path, origin \\[x, y], size \\[w, h] (source px), scale, image_size, resample (none|nearest|lanczos), clipped, occluded, grid (null or step, label_every). Image to screen: X = origin.x + floor(ix / scale), same for y; grid labels are already screen coordinates."""
+        """Screenshot a window or a single control, optionally cropped, zoomed and gridded. A live shot is a copy of the screen: a window on top of the target is in it (occluded says so). In background (--no-live) a target in a window of its own is printed from that window, so nothing on top shows; the desktop, or a window print that fails, is a screen copy (with warning). A minimized target is refused. JSON: path, origin \\[x, y], size \\[w, h] (source px), scale, image_size, resample (none|nearest|lanczos), clipped, occluded, capture (screen|window), grid (null or step, label_every) (+ warning when a window print fell back to the screen). Image to screen: X = origin.x + floor(ix / scale), same for y; grid labels are already screen coordinates."""
         destination = shot_destination(path_arg, out)
 
         def body():

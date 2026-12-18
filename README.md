@@ -203,7 +203,9 @@ app: roots `desktop`, `win:NAME`, `focus`, `dialog`, and no `app` group.
 `pilot <app> --no-shot ...` turns off the failure screenshot.
 `pilot <app> --live ...` simulates a real user: the real pointer and keys,
 and a screen copy of what the user sees. `--no-live` works in the
-background, without the user's pointer and keyboard. The order: the option,
+background, without the user's pointer and keyboard; `shot` and the failure
+screenshot print the target's own window (`shot` says `capture: window`), and
+the desktop or a blank print is a screen copy. The order: the option,
 then `PILOT_LIVE` (`1`/`0`, `true`/`false`, `yes`/`no`, any case), then
 the profile's `live`, then the default (live).
 `PILOT_<APP>_PID=N` (the profile name upper-cased, `-` as `_`:
@@ -370,7 +372,7 @@ are the vision model.
 4. **Look closer:** `shot --region X,Y,W,H` (pixels of the plain shot) with
    `--zoom` and `--grid STEP` (labels are screen coordinates). Screen =
    `origin + floor(image / scale)`. `occluded: true` means another window is
-   on top: `ui activate` first.
+   on top: `ui activate` first, or shoot with `--no-live` (`capture: window`).
 5. **`ui click --at X,Y` is the last step.** It clicks screen pixels and
    checks nothing; its JSON says `"fallback": "coordinates"`.
 

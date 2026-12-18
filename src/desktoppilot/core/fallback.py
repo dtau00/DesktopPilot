@@ -97,7 +97,7 @@ def on_failure(ctx: AppContext, command: str) -> dict:
     if ctx is None or not getattr(ctx, "shot_on_failure", True):
         return {}
     try:
-        path = ui.screenshot(_target(ctx), shot_path(ctx.name, command))
+        path = ui.screenshot(_target(ctx), shot_path(ctx.name, command), ctx)
     except Exception as exc:  # noqa: BLE001 - evidence is best effort
         return {"screenshot": None, "screenshot_error": str(exc)}
     record(ctx, "failure_screenshot", command, str(path))
