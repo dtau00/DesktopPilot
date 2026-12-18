@@ -63,6 +63,8 @@ class Profile:
     extends: str | None = None
     notes: str = ""
     platforms: list[str] = field(default_factory=lambda: list(PLATFORMS))
+    # The live switch; None leaves it to the env value or the default.
+    live: bool | None = None
     # A plugin's own settings, read by the plugin, never by the core.
     options: dict = field(default_factory=dict)
 
@@ -79,6 +81,10 @@ class Profile:
             raise PilotError(
                 f"profile {self.name!r}: dialogs must be one of {DIALOG_POLICIES}, "
                 f"got {self.dialogs!r}"
+            )
+        if self.live is not None and not isinstance(self.live, bool):
+            raise PilotError(
+                f"profile {self.name!r}: live must be true or false, got {self.live!r}"
             )
         bad = [p for p in self.platforms if p not in PLATFORMS]
         if bad or not self.platforms:
