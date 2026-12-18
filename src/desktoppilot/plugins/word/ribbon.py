@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import time
 
-from desktoppilot.core import ui
+from desktoppilot.core import policy, ui
 from desktoppilot.core.errors import AppNotRunning, PilotError, Timeout, WalkCut
 from desktoppilot.core.registry import AppContext
 from desktoppilot.core.selectors import Predicate, Step
@@ -63,10 +63,11 @@ def popup(ctx: AppContext, *, timeout: float = DEFAULT_TIMEOUT, probe: bool = Fa
     )
 
 
-def send_keys(ctx: AppContext, keys: str) -> None:
-    """Keystrokes only reach Word when Word has the foreground."""
-    ui.activate_app(ctx)
-    ui.send_keys(keys)
+def send_keys(ctx: AppContext, keys: str) -> dict:
+    """Real keystrokes only reach Word when Word has the foreground, so the
+    real-key route brings it forward first. In background mode an app's
+    `keys` hook gets them before that (ui.send_keys)."""
+    return ui.send_keys(keys, ctx=ctx, activate=True, command="ribbon keys")
 
 
 def ribbon_tabs(ctx: AppContext, *, timeout: float = DEFAULT_TIMEOUT) -> list[str]:
@@ -160,8 +161,11 @@ def select_tab(ctx: AppContext, tab, *, mode: str = "auto") -> str:
         return "select"
     except Exception:  # noqa: BLE001 - no pattern, or it refused; fall through to a real click
         pass
-    ui.activate_app(ctx)
-    return ui.click(tab, ctx=ctx, mode="mouse" if mode == "mouse" else "auto", activate=False)
+    live = policy.is_live(ctx)
+    if live:
+        ui.activate_app(ctx)
+    # In background the click restores the window, and takes the foreground only for the pointer.
+    return ui.click(tab, ctx=ctx, mode="mouse" if mode == "mouse" else "auto", activate=not live)
 
 
 def _tab_items(root, deadline: float | None = None) -> list:
@@ -274,7 +278,7 @@ def ribbon_click(
         target,
         ctx=ctx,
         mode=mode,
-        activate=False,
+        activate=not policy.is_live(ctx),
         allow_disabled=allow_disabled,
         timeout=roots._left(deadline),
         refind=find_target,

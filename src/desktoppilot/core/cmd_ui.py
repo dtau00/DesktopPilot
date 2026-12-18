@@ -376,15 +376,13 @@ def ui_group(profile: Profile | None) -> typer.Typer:
         timeout: float = timeout_opt,
         depth: int = depth_opt,
     ):
-        """Send keystrokes in uiautomation syntax ({Ctrl}l, not ^l). --into targets a control. JSON: keys, into, via."""
+        """Send keystrokes in uiautomation syntax ({Ctrl}l, not ^l). --into targets a control. In background (--no-live) the app's `keys` hooks get the keys first; one that handles them sends no real keys and takes no foreground. With no such hook the real keys are sent (with warning). JSON: keys, into, via (keys, or the route of the hook that handled them), input (background|live) (+ warning when background mode fell back to the real keys)."""
 
         def body():
             actx = app_context(ctx)
             control = _find(ctx, selector, timeout=timeout, depth=depth) if selector else None
-            if control is None and activate:
-                ui.activate_app(actx)
-            ui.send_keys(keys, control=control)
-            return {"keys": keys, "into": selector, "via": "keys"}
+            done = ui.send_keys(keys, control=control, ctx=actx, activate=activate)
+            return {"keys": keys, "into": selector, **done}
 
         run(body)
 

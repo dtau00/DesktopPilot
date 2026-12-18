@@ -30,6 +30,7 @@ HOOK_EVENTS = (
     "pre_kill",
     "dialog_policy",
     "status",
+    "keys",
 )
 
 # resolver(root_arg, timeout) -> a UIA control; one that also takes a `probe`

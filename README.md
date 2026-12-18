@@ -215,8 +215,10 @@ the same way. A double-click, `ui click --at`, `ui hover` and
 real input, with `input: live` and a `warning`. `ui type --into SEL`
 writes through a writable Value (`via: Value`, `verified`), and
 `ui read --copy` reads the TextPattern, then the Value (`via: uia`); with
-neither they type the keys or use the clipboard, with that `warning`. The
-JSON of these commands says `input` (`background` or `live`). The order: the option,
+neither they type the keys or use the clipboard, with that `warning`.
+`ui keys` gives the keys to the app's `keys` hooks first (`via`: the
+hook's route); with no hook that handles them it sends the real keys,
+with that `warning`. The JSON of these commands says `input` (`background` or `live`). The order: the option,
 then `PILOT_LIVE` (`1`/`0`, `true`/`false`, `yes`/`no`, any case), then
 the profile's `live`, then the default (live).
 `PILOT_<APP>_PID=N` (the profile name upper-cased, `-` as `_`:
@@ -539,8 +541,11 @@ or in another package (below).
 | `NOTES.md` | agent notes: roots, lifecycle, traps |
 
 Hooks are `pre_launch`, `post_launch`, `ready`, `quit`, `pre_kill`,
-`dialog_policy` and `status`, each `fn(ctx, **kwargs)`; `pre_kill` gets
-`pids=` and `force=` and refuses by raising. `extends` inherits groups,
+`dialog_policy`, `status` and `keys`, each `fn(ctx, **kwargs)`;
+`pre_kill` gets `pids=` and `force=` and refuses by raising. `keys` is
+`fn(ctx, keys, control) -> str | None` and runs only in background mode,
+before `ui keys` sends real keys: it returns its route name when it did the
+work without them, else None. `extends` inherits groups,
 roots, hooks, fixtures and profile values; a user profile in
 `%LOCALAPPDATA%\desktoppilot\profiles` (on Linux
 `$XDG_CONFIG_HOME/desktoppilot/profiles`) can extend a plugin too. The session

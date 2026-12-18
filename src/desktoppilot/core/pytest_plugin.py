@@ -17,13 +17,14 @@ loaded with it.
 from __future__ import annotations
 
 import contextlib
+import os
 import time
 from dataclasses import dataclass, field
 
 import pytest
 
 from ..linux import procs as linux_procs
-from . import apps, artifacts, dialogs, profiles, ui, winevents
+from . import apps, artifacts, dialogs, policy, profiles, ui, winevents
 from .errors import Timeout, WalkCut
 from .native import WINDOWS, win32api, win32con, win32process
 from .registry import AppContext, Registry, discover
@@ -63,6 +64,21 @@ def pytest_addoption(parser):
         help="Report a crash, hang or .NET exception of the app in the test report "
         "instead of failing the test (for a test that crashes the app on purpose).",
     )
+    group.addoption(
+        "--pilot-live",
+        action="store_true",
+        dest="pilot_live",
+        default=None,
+        help="Real pointer and keys, and a screen copy, as a user would. "
+        f"Default: env {policy.ENV_VAR} (1/0), else the profile's `live`.",
+    )
+    group.addoption(
+        "--pilot-no-live",
+        action="store_false",
+        dest="pilot_live",
+        default=None,
+        help="Background: act without the user's pointer and keyboard.",
+    )
 
 
 def pytest_configure(config):
@@ -76,8 +92,12 @@ def pytest_configure(config):
         config.pluginmanager.import_plugin(module)
 
 
-def app_context(name: str) -> AppContext:
-    return AppContext(name=name, profile=profiles.load(name), registry=REGISTRY)
+def app_context(name: str, *, live: bool | None = None) -> AppContext:
+    """`live` is the --pilot-live/--pilot-no-live option; unset, the env
+    value, then the profile's, then the default decide (as on the CLI)."""
+    profile = profiles.load(name)
+    is_live = policy.resolve_live(live, os.environ.get(policy.ENV_VAR), profile.live)
+    return AppContext(name=name, profile=profile, registry=REGISTRY, live=is_live)
 
 
 @pytest.fixture(scope="session")
@@ -86,7 +106,7 @@ def pilot(request) -> AppContext:
     name = request.config.getoption("--app")
     if not name:
         pytest.skip("no --app given")
-    return app_context(name)
+    return app_context(name, live=request.config.getoption("pilot_live"))
 
 
 @pytest.fixture(scope="session")
@@ -271,8 +291,8 @@ class Scope:
             find(), ctx=self.ctx, mode=mode, timeout=deadline - time.monotonic(), refind=find
         )
 
-    def type(self, step: str, text: str, *, clear: bool = True) -> None:
-        ui.type_text(text, control=self.find(step), clear=clear)
+    def type(self, step: str, text: str, *, clear: bool = True) -> dict:
+        return ui.type_text(text, control=self.find(step), clear=clear, ctx=self.ctx)
 
     def wait(self, step: str, *, gone: bool = False, timeout: float = ui.DEFAULT_TIMEOUT) -> dict:
         return ui.wait_for(self._selector(step), self.ctx, gone=gone, timeout=timeout)
@@ -328,7 +348,9 @@ def pytest_runtest_makereport(item, call):
     # An exception in a hookwrapper is an INTERNALERROR that hides the test's own.
     try:
         result = artifacts.capture(
-            item.nodeid, app_context(name), directory=item.config.getoption("--pilot-artifacts")
+            item.nodeid,
+            app_context(name, live=item.config.getoption("pilot_live")),
+            directory=item.config.getoption("--pilot-artifacts"),
         )
     except Exception as exc:  # noqa: BLE001 - a bad --app, a broken profile
         report.sections.append(("desktoppilot artifacts", f"not captured: {exc}"))

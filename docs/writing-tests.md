@@ -55,6 +55,9 @@ A plugin from another package adds its own fixtures the same way.
   `artifacts`).
 - `--pilot-allow-crash`: report a crash of the app instead of failing the
   test, for a test that crashes it on purpose.
+- `--pilot-live` / `--pilot-no-live`: the live switch for the `pilot`
+  context (real input, or background). Unset: `PILOT_LIVE`, then the
+  profile's `live`, then the default.
 
 ## On failure
 

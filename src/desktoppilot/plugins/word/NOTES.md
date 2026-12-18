@@ -22,6 +22,11 @@ to Word.
   for a text box and `ui select --item` for a combo box. With `--no-live`,
   `ui type --into` writes through the Value pattern when the element has a
   writable one (`via: Value`); a `warning` means it typed real keys.
+- **`ui keys` with `--no-live` still sends real keys to Word**, with a
+  `warning`: the `word` plugin has no `keys` hook. The same holds for the
+  ribbon and backstage keys (`{Alt}f`, `{Esc}`). A ribbon tab switch and
+  `ribbon click` keep the user's foreground unless they fall back to the
+  pointer.
 - **WPF lists are virtualized and trees collapsed.** Count with `ui count`,
   never with `ui find --all`.
 - **Every UIA query grows WINWORD**, and only a restart gives it back.
