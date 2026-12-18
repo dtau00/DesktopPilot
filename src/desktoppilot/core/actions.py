@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import time
 
-from . import clip, ui
+from . import clip, ui, uiacache
 from .errors import Ambiguous, Disabled, PilotError, Timeout, WalkCut, is_uia_timeout
 from .native import WINDOWS, auto, win32api, win32con, win32gui
 from .registry import AppContext
@@ -147,6 +147,26 @@ def _click_with_pointer(control, *, button: str, double: bool) -> str:
     return ui.click_point(x, y, button=button, double=double)
 
 
+def _element3_type():
+    """The IUIAutomationElement3 interface (Windows 8.1 and later)."""
+    return uiacache.client().UIAutomationCore.IUIAutomationElement3
+
+
+def _show_context_menu(control) -> bool:
+    """Open the control's context menu through IUIAutomationElement3, with
+    no pointer and no foreground. False when there is no raw element (a fake,
+    or Linux: AT-SPI has no such call), when the element does not offer the
+    interface (E_NOINTERFACE) or when it refuses the call."""
+    element = uiacache.raw(control)
+    if element is None:
+        return False
+    try:
+        element.QueryInterface(_element3_type()).ShowContextMenu()
+    except Exception:  # noqa: BLE001 - no Element3, or the element refused: use the pointer
+        return False
+    return True
+
+
 HOVER_POLL = 0.05
 
 
@@ -248,8 +268,9 @@ def click(
     only), auto (a UIA pattern when the control offers one, else the pointer).
     auto is the default: a pattern click does not move the pointer, does not
     depend on window position, and cannot hit a neighbouring control.
-    A right-click or a double-click has no pattern equivalent, so both always
-    take the pointer.
+    A right-click or a double-click has no pattern equivalent, so both take
+    the pointer - except a right-click in background mode auto, which opens
+    the context menu through UIA first ("ContextMenu").
 
     In background mode (`ctx.live` False) auto also tries ExpandCollapse and
     LegacyIAccessible before the pointer; the pointer is the last resort.
@@ -267,12 +288,18 @@ def click(
     if pointer_only and mode == "invoke":
         raise PilotError("a right-click or a double-click needs --mode mouse")
 
+    from . import policy  # policy imports fallback, which imports ui
+
+    if mode == "auto" and button == "right" and not double and not policy.is_live(ctx):
+        if activate:
+            ui.restore_app(ctx, control)
+        if _show_context_menu(control):
+            return "ContextMenu"
+
     if mode == "mouse" or pointer_only:
         if activate:
             ui.activate_app(ctx, control)
         return _click_with_pointer(control, button=button, double=double)
-
-    from . import policy  # policy imports fallback, which imports ui
 
     # A pattern route needs the window restored, not focused: SetFocus costs
     # time, steals the caret, and buys a pattern click nothing.

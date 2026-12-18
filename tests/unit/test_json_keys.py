@@ -139,14 +139,26 @@ def test_app_resize(fake_app):
     assert_contract(tree, ["app", "resize"], call(tree, "app", "resize"), keys)
 
 
-def test_ui_click_at(fake_app, monkeypatch):
+def live_inputs() -> int:
+    from desktoppilot.core import fallback
+
+    return len([e for e in fallback.events("fake") if e["kind"] == "live_input"])
+
+
+@pytest.mark.parametrize("live", ["--live", "--no-live"])
+def test_ui_click_at(fake_app, monkeypatch, live):
+    """--at has no background route: real input in both modes; background warns."""
     tree, _ = fake_app
+    warned = live == "--no-live"
     monkeypatch.setattr(ui, "activate_app", lambda *a, **k: None)
     monkeypatch.setattr(ui, "click_point", lambda x, y, **k: "mouse")
-    payload = call(tree, "--no-shot", "ui", "click", "--at", "5,6")
+    payload = call(tree, "--no-shot", live, "ui", "click", "--at", "5,6")
     assert payload["clicked"] is None and payload["point"] == [5, 6]
-    keys = ["clicked", "point", "relative", "via", "fallback"]
-    assert_contract(tree, ["ui", "click"], payload, keys)
+    assert payload["input"] == "live"
+    assert ("warning" in payload) is warned
+    assert live_inputs() == (1 if warned else 0)
+    keys = ["clicked", "point", "relative", "via", "fallback", "input"]
+    assert_contract(tree, ["ui", "click"], payload, [*keys, *(["warning"] if warned else [])])
 
 
 @pytest.mark.parametrize(
@@ -154,6 +166,7 @@ def test_ui_click_at(fake_app, monkeypatch):
     [
         ("--no-live", "auto", "Invoke", False),
         ("--no-live", "auto", "ExpandCollapse", False),
+        ("--no-live", "auto", "ContextMenu", False),
         ("--no-live", "auto", "mouse", True),
         ("--no-live", "mouse", "mouse", False),
         ("--live", "auto", "Invoke", False),
@@ -181,21 +194,48 @@ def test_ui_click(fake_app, monkeypatch, live, mode, via, warned):
     assert_contract(tree, ["ui", "click"], payload, keys)
 
 
-def test_ui_hover(fake_app, monkeypatch):
+@pytest.mark.parametrize("live", ["--live", "--no-live"])
+def test_ui_hover(fake_app, monkeypatch, live):
+    """A hover has no background route: real input in both modes; background
+    warns and writes one journal line per hover."""
     tree, _ = fake_app
+    warned = live == "--no-live"
+    extra = ["input", *(["warning"] if warned else [])]
     done = {"x": 5, "y": 6, "via": "mouse", "held": True}
     monkeypatch.setattr(ui, "activate_app", lambda *a, **k: None)
     monkeypatch.setattr(ui, "hover_point", lambda x, y, dwell=0.0: dict(done, x=x, y=y))
-    payload = call(tree, "--no-shot", "ui", "hover", "--at", "5,6")
+    payload = call(tree, "--no-shot", live, "ui", "hover", "--at", "5,6")
     assert payload["hovered"] is None and (payload["x"], payload["y"]) == (5, 6)
-    keys = ["hovered", "x", "y", "via", "held", "relative", "fallback"]
+    assert payload["input"] == "live" and ("warning" in payload) is warned
+    assert live_inputs() == (1 if warned else 0)
+    keys = ["hovered", "x", "y", "via", "held", "relative", "fallback", *extra]
     assert_contract(tree, ["ui", "hover"], payload, keys)
     monkeypatch.setattr(ui, "find", lambda *a, **k: object())
     monkeypatch.setattr(ui, "hover", lambda control, ctx=None, dwell=0.0: dict(done))
     monkeypatch.setattr(ui, "describe", lambda control, **k: {"name": "Tip"})
-    payload = call(tree, "--no-shot", "ui", "hover", "app//Button", "--dwell", "0.1")
-    keys = ["hovered", "x", "y", "via", "held", "element"]
+    payload = call(tree, "--no-shot", live, "ui", "hover", "app//Button", "--dwell", "0.1")
+    assert payload["input"] == "live" and ("warning" in payload) is warned
+    assert live_inputs() == (2 if warned else 0)
+    keys = ["hovered", "x", "y", "via", "held", "element", *extra]
     assert_contract(tree, ["ui", "hover"], payload, keys)
+
+
+@pytest.mark.parametrize("live", ["--live", "--no-live"])
+def test_ui_activate(fake_app, monkeypatch, live):
+    """Taking the foreground has no background route: background warns."""
+    tree, _ = fake_app
+    warned = live == "--no-live"
+    activated: list[object] = []
+    window = object()
+    monkeypatch.setattr(ui, "main_window", lambda ctx, **k: window)
+    monkeypatch.setattr(ui, "activate", activated.append)
+    payload = call(tree, "--no-shot", live, "ui", "activate")
+    assert activated == [window]
+    assert payload["activated"] == "app"
+    assert payload["input"] == "live" and ("warning" in payload) is warned
+    assert live_inputs() == (1 if warned else 0)
+    keys = ["activated", "input", *(["warning"] if warned else [])]
+    assert_contract(tree, ["ui", "activate"], payload, keys)
 
 
 def test_ui_keys(fake_app, monkeypatch):

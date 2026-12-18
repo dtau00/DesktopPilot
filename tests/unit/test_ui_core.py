@@ -1118,3 +1118,110 @@ def test_a_window_that_is_not_minimized_is_left_alone(live, real_input, monkeypa
     control = Expander(COLLAPSED, patterns=["Invoke"])
     assert ui.click(control, ctx=app_ctx(live)) == "Invoke"
     assert shown == [] and control.window.calls == []
+
+
+# ------------------------------------------------- background context menu
+
+
+ELEMENT3 = object()  # stands in for the IUIAutomationElement3 interface type
+
+
+class RawElement:
+    """A raw UIA element: QueryInterface to Element3 works, or raises
+    E_NOINTERFACE as UIA does on a system without it."""
+
+    def __init__(self, *, element3=True):
+        self.element3 = element3
+        self.calls: list[str] = []
+
+    def QueryInterface(self, interface):
+        assert interface is ELEMENT3
+        if not self.element3:
+            raise COMError(-2147467262, "No such interface supported (E_NOINTERFACE)", None)
+        self.calls.append("QueryInterface")
+        return self
+
+    def ShowContextMenu(self):
+        self.calls.append("ShowContextMenu")
+
+
+class RawControl(Expander):
+    """An Expander with a raw element behind it, as uiautomation's Control."""
+
+    def __init__(self, element, **kwargs):
+        super().__init__(COLLAPSED, **kwargs)
+        self.Element = element
+
+
+@pytest.fixture
+def element3(monkeypatch):
+    from desktoppilot.core import actions
+
+    monkeypatch.setattr(actions, "_element3_type", lambda: ELEMENT3)
+
+
+def test_background_right_click_opens_the_context_menu_without_the_pointer(
+    element3, real_input, pointer
+):
+    raw = RawElement()
+    control = RawControl(raw, patterns=["Invoke"])
+    assert ui.click(control, ctx=app_ctx(False), button="right") == "ContextMenu"
+    assert raw.calls == ["QueryInterface", "ShowContextMenu"]
+    assert control.calls == [] and control.window.calls == []
+    assert real_input == [] and pointer == []
+
+
+def test_background_right_click_without_element3_takes_the_pointer(element3, real_input, pointer):
+    raw = RawElement(element3=False)
+    control = RawControl(raw, patterns=["Invoke"])
+    assert ui.click(control, ctx=app_ctx(False), button="right") == "mouse"
+    assert raw.calls == [] and control.calls == []
+    assert real_input == ["activate"]
+    assert pointer == [(140, 215, "right", False)]
+
+
+def test_background_right_click_with_no_raw_element_takes_the_pointer(real_input, pointer):
+    """Linux: a Control has no raw UIA element, so there is no ShowContextMenu."""
+    control = RawControl(None, patterns=["Invoke"])
+    assert ui.click(control, ctx=app_ctx(False), button="right") == "mouse"
+    assert pointer == [(140, 215, "right", False)]
+
+
+def test_background_right_click_the_element_refuses_takes_the_pointer(
+    element3, real_input, pointer
+):
+    raw = RawElement()
+
+    def refuse():
+        raise COMError(-2147220991, "the element refused", None)
+
+    raw.ShowContextMenu = refuse
+    control = RawControl(raw)
+    assert ui.click(control, ctx=app_ctx(False), button="right") == "mouse"
+    assert pointer == [(140, 215, "right", False)]
+
+
+@pytest.mark.parametrize(
+    ("live", "mode", "double"),
+    [(True, "auto", False), (None, "auto", False), (False, "mouse", False), (False, "auto", True)],
+)
+def test_right_click_takes_the_pointer_outside_background_auto(
+    live, mode, double, element3, real_input, pointer
+):
+    """Live mode, --mode mouse and a right double-click do not try the menu."""
+    raw = RawElement()
+    control = RawControl(raw)
+    ctx = None if live is None else app_ctx(live)
+    assert ui.click(control, ctx=ctx, mode=mode, button="right", double=double) == "mouse"
+    assert raw.calls == []
+    assert pointer == [(140, 215, "right", double)]
+
+
+@pytest.mark.parametrize("live", [True, False])
+def test_a_double_click_takes_the_pointer_in_both_modes(live, element3, real_input, pointer):
+    raw = RawElement()
+    control = RawControl(raw, patterns=["Invoke"])
+    assert ui.click(control, ctx=app_ctx(live), double=True) == "mouse"
+    assert raw.calls == [] and control.calls == []
+    assert real_input == ["activate"]
+    assert pointer == [(140, 215, "left", True)]
