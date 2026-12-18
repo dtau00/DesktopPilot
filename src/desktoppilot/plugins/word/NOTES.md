@@ -26,8 +26,10 @@ to Word.
 - **`shot` copies the screen.** Run `ui activate` first; check `occluded`.
   With `--no-live` it prints the window instead; check `capture` and `warning`.
 - **`ui click` with `--no-live` keeps the user's foreground.** It uses a
-  pattern, ExpandCollapse or LegacyIAccessible; a `warning` (and
-  `input: live`) means it fell back to the real pointer.
+  pattern, ExpandCollapse or LegacyIAccessible (a right-click: the UIA
+  context menu); a `warning` (and `input: live`) means it fell back to the
+  real pointer. A double-click, `--at`, `ui hover` and `ui activate` always
+  take the foreground, with that `warning`.
 - **`{PGDN}` and `ui scroll` do not scroll the document.** Scroll over COM.
 - **A disconnect during Word's `Quit` is success**, not a crash.
 - **Paths past MAX_PATH break Word.** Keep documents near the drive root.

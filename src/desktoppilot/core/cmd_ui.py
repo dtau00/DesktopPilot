@@ -136,7 +136,7 @@ def ui_group(profile: Profile | None) -> typer.Typer:
             False, "--allow-disabled", help="Click the element even when it is disabled."
         ),
     ):
-        """Click through an accessibility pattern (UIA, or its AT-SPI action), or the pointer if it has none. --at X,Y clicks a screen point after the agent has read a screenshot. A disabled element is refused (Disabled) unless --allow-disabled. In background (--no-live) auto tries Invoke, SelectionItem, Toggle, ExpandCollapse, then LegacyIAccessible, and takes the pointer only when all fail (with warning). JSON: clicked (the selector), via (Invoke|SelectionItem|Toggle|ExpandCollapse|LegacyIAccessible|mouse), element, input (background|live) (+ warning when background mode fell back to the pointer) - or with --at: clicked (null), point \\[x, y], relative, via, fallback (coordinates)."""
+        """Click through an accessibility pattern (UIA, or its AT-SPI action), or the pointer if it has none. --at X,Y clicks a screen point after the agent has read a screenshot. A disabled element is refused (Disabled) unless --allow-disabled. In background (--no-live) auto tries Invoke, SelectionItem, Toggle, ExpandCollapse, then LegacyIAccessible, and takes the pointer only when all fail (with warning); a right-click opens the context menu through UIA (via ContextMenu), else takes the pointer (with warning); a double-click and --at always take the foreground and the pointer (with warning). JSON: clicked (the selector), via (Invoke|SelectionItem|Toggle|ExpandCollapse|LegacyIAccessible|ContextMenu|mouse), element, input (background|live) (+ warning when background mode fell back to the pointer) - or with --at: clicked (null), point \\[x, y], relative, via, fallback (coordinates), input (live) (+ warning in background mode)."""
 
         def coordinates():
             actx = app_context(ctx)
@@ -147,13 +147,14 @@ def ui_group(profile: Profile | None) -> typer.Typer:
             ui.activate_app(actx)
             how = ui.click_point(x, y, button=button, double=double)
             fallback.record(actx, "coordinates", "ui click", f"{x},{y}")
-            return {
+            result = {
                 "clicked": None,
                 "point": [x, y],
                 "relative": relative,
                 "via": how,
                 "fallback": "coordinates",
             }
+            return policy.note(actx, "ui click", result, "ui click --at")
 
         def body():
             deadline = time.monotonic() + timeout
@@ -206,7 +207,7 @@ def ui_group(profile: Profile | None) -> typer.Typer:
         hidden: bool = hidden_opt,
         depth: int = depth_opt,
     ):
-        """Move the real pointer to an element's centre, or to --at X,Y, and leave it there: tooltips, hover menus, hover previews. The app's main window comes to the front first. --dwell S holds S seconds and stops early if something else moves the pointer. JSON: hovered (the selector, or null with --at), x, y (screen), via, held (the pointer was still there at the end), element - or with --at: relative, fallback (coordinates)."""
+        """Move the real pointer to an element's centre, or to --at X,Y, and leave it there: tooltips, hover menus, hover previews. The app's main window comes to the front first. --dwell S holds S seconds and stops early if something else moves the pointer. A hover has no background route: in background (--no-live) it still takes the foreground and the pointer (with warning). JSON: hovered (the selector, or null with --at), x, y (screen), via, held (the pointer was still there at the end), input (live) (+ warning in background mode), element - or with --at: relative, fallback (coordinates)."""
 
         def coordinates():
             actx = app_context(ctx)
@@ -217,12 +218,15 @@ def ui_group(profile: Profile | None) -> typer.Typer:
             ui.activate_app(actx)
             done = ui.hover_point(x, y, dwell=dwell)
             fallback.record(actx, "coordinates", "ui hover", f"{x},{y}")
-            return {"hovered": None, **done, "relative": relative, "fallback": "coordinates"}
+            result = {"hovered": None, **done, "relative": relative, "fallback": "coordinates"}
+            return policy.note(actx, "ui hover", result, "ui hover")
 
         def body():
             control = _find(ctx, selector, timeout=timeout, hidden=hidden, depth=depth)
-            done = ui.hover(control, ctx=app_context(ctx), dwell=dwell)
-            return {"hovered": selector, **done, "element": ui.describe(control)}
+            actx = app_context(ctx)
+            done = ui.hover(control, ctx=actx, dwell=dwell)
+            result = {"hovered": selector, **done, "element": ui.describe(control)}
+            return policy.note(actx, "ui hover", result, "ui hover")
 
         if at is not None and selector is not None:
             run(lambda: usage("--at and a SELECTOR are mutually exclusive"))
@@ -427,7 +431,7 @@ def ui_group(profile: Profile | None) -> typer.Typer:
         ),
         timeout: float = timeout_opt,
     ):
-        """Bring a window to the foreground. The window is --selector (or --root, the same). JSON: activated."""
+        """Bring a window to the foreground. The window is --selector (or --root, the same). Taking the foreground has no background route: in background (--no-live) it still does it (with warning). JSON: activated, input (live) (+ warning in background mode)."""
 
         def body():
             actx = app_context(ctx)
@@ -437,7 +441,7 @@ def ui_group(profile: Profile | None) -> typer.Typer:
                 else ui.main_window(actx, timeout=timeout)
             )
             ui.activate(window)
-            return {"activated": selector or "app"}
+            return policy.note(actx, "ui activate", {"activated": selector or "app"}, "ui activate")
 
         run_for(ctx, "ui activate", body)
 

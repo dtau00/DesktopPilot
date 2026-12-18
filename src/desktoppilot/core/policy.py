@@ -64,7 +64,7 @@ def note(ctx: AppContext | None, command: str, result: dict[str, Any], action: s
     if is_live(ctx):
         return result
     warning = (
-        f"{action} used the real pointer and keyboard: it has no background route. "
+        f"{action} used real input (pointer, keyboard or foreground): it has no background route. "
         "Pass --live to make it explicit."
     )
     previous = result.get("warning")
