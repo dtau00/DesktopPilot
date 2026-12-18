@@ -56,6 +56,7 @@ from .capture import (
     is_minimized,
     is_occluded,
     screenshot,
+    window_image,
     window_origin,
 )
 from .count import (

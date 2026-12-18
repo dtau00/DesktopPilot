@@ -105,6 +105,145 @@ def capture_rect(left: int, top: int, width: int, height: int) -> Image.Image:
     return Image.frombuffer("RGBA", size, pixels, "raw", "BGRA", 0, 1).convert("RGB")
 
 
+BLANK_IMAGE = "window capture returned a blank image"
+
+
+def window_image(control) -> tuple[Image.Image, tuple[int, int]] | None:
+    """The window's own pixels for what a plain shot of `control` holds, and
+    the screen (left, top) of that image: the top-level window printed with
+    PrintWindow, so another window on top, or a part off the screen, does not
+    show. The image is cut from the window to `capture_origin(control)` and
+    clipped to the window. Win32 rects are physical pixels here, because
+    `uiautomation` makes the process per-monitor DPI aware on import.
+
+    Raises PilotError if the print is empty or all black. Off Windows there
+    is no window-only copy: None."""
+    if not WINDOWS:
+        return None
+    handle = ui._top_level_handle(control)
+    if not handle:
+        raise PilotError("window capture needs an element in a window")
+    window = tuple(win32gui.GetWindowRect(handle))
+    box = _crop_box(window, ui.capture_origin(control))
+    if box is None:
+        raise PilotError(BLANK_IMAGE)
+    image = _print_window(handle, window[2] - window[0], window[3] - window[1]).crop(box)
+    if _is_blank(image):
+        raise PilotError(BLANK_IMAGE)
+    return image, (window[0] + box[0], window[1] + box[1])
+
+
+def _crop_box(
+    window: tuple[int, int, int, int], target: tuple[int, int, int, int]
+) -> tuple[int, int, int, int] | None:
+    """The box (left, top, right, bottom) in a print of the window
+    (left, top, right, bottom on screen) that holds the screen rect `target`
+    (left, top, width, height), clipped to the window; None if no part of
+    `target` is in the window."""
+    win_left, win_top, win_right, win_bottom = window
+    left, top, width, height = target
+    right, bottom = left + width, top + height
+    left, top = max(left, win_left), max(top, win_top)
+    right, bottom = min(right, win_right), min(bottom, win_bottom)
+    if right <= left or bottom <= top:
+        return None
+    return left - win_left, top - win_top, right - win_left, bottom - win_top
+
+
+def _is_blank(image: Image.Image) -> bool:
+    """Whether a window print holds nothing: no pixels, or every one black,
+    which is what PrintWindow gives for a window it could not draw."""
+    if image.width == 0 or image.height == 0:
+        return True
+    return all(high == 0 for _, high in image.convert("RGB").getextrema())
+
+
+def _print_window(handle: int, width: int, height: int) -> Image.Image:
+    """The whole top-level window, resize borders included, as PrintWindow
+    with PW_RENDERFULLCONTENT draws it into a 32-bit top-down DIB."""
+    import ctypes
+    from ctypes import wintypes
+
+    if width <= 0 or height <= 0:
+        raise PilotError(BLANK_IMAGE)
+
+    class BitmapInfoHeader(ctypes.Structure):
+        _fields_ = [
+            ("biSize", wintypes.DWORD),
+            ("biWidth", wintypes.LONG),
+            ("biHeight", wintypes.LONG),
+            ("biPlanes", wintypes.WORD),
+            ("biBitCount", wintypes.WORD),
+            ("biCompression", wintypes.DWORD),
+            ("biSizeImage", wintypes.DWORD),
+            ("biXPelsPerMeter", wintypes.LONG),
+            ("biYPelsPerMeter", wintypes.LONG),
+            ("biClrUsed", wintypes.DWORD),
+            ("biClrImportant", wintypes.DWORD),
+        ]
+
+    # Own DLL objects, so the argtypes set here reach no other caller.
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
+    user32.GetWindowDC.argtypes = [wintypes.HWND]
+    user32.GetWindowDC.restype = wintypes.HDC
+    user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    user32.PrintWindow.argtypes = [wintypes.HWND, wintypes.HDC, wintypes.UINT]
+    user32.PrintWindow.restype = wintypes.BOOL
+    gdi32.CreateCompatibleDC.argtypes = [wintypes.HDC]
+    gdi32.CreateCompatibleDC.restype = wintypes.HDC
+    gdi32.CreateDIBSection.argtypes = [
+        wintypes.HDC,
+        ctypes.c_void_p,
+        wintypes.UINT,
+        ctypes.POINTER(ctypes.c_void_p),
+        wintypes.HANDLE,
+        wintypes.DWORD,
+    ]
+    gdi32.CreateDIBSection.restype = wintypes.HBITMAP
+    gdi32.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+    gdi32.SelectObject.restype = wintypes.HGDIOBJ
+    gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    gdi32.DeleteDC.argtypes = [wintypes.HDC]
+
+    header = BitmapInfoHeader()
+    header.biSize = ctypes.sizeof(BitmapInfoHeader)
+    header.biWidth = width
+    header.biHeight = -height  # negative: top-down rows
+    header.biPlanes = 1
+    header.biBitCount = 32
+    header.biCompression = 0  # BI_RGB
+
+    window_dc = memory_dc = bitmap = old = None
+    try:
+        window_dc = user32.GetWindowDC(handle)
+        if not window_dc:
+            raise PilotError(f"window capture failed: no device context for window {handle}")
+        memory_dc = gdi32.CreateCompatibleDC(window_dc)
+        bits = ctypes.c_void_p()
+        bitmap = gdi32.CreateDIBSection(
+            memory_dc, ctypes.byref(header), 0, ctypes.byref(bits), None, 0
+        )
+        if not memory_dc or not bitmap or not bits:
+            raise PilotError(f"window capture failed: no {width}x{height} bitmap")
+        old = gdi32.SelectObject(memory_dc, bitmap)
+        if not user32.PrintWindow(handle, memory_dc, 2):  # PW_RENDERFULLCONTENT
+            raise PilotError(f"window capture failed: PrintWindow refused window {handle}")
+        gdi32.GdiFlush()
+        pixels = ctypes.string_at(bits, width * height * 4)
+    finally:
+        if old:
+            gdi32.SelectObject(memory_dc, old)
+        if bitmap:
+            gdi32.DeleteObject(bitmap)
+        if memory_dc:
+            gdi32.DeleteDC(memory_dc)
+        if window_dc:
+            user32.ReleaseDC(handle, window_dc)
+    # The bytes run B, G, R, A; PrintWindow leaves A unset, so it is dropped.
+    return Image.frombuffer("RGB", (width, height), pixels, "raw", "BGRX", 0, 1)
+
+
 def is_minimized(control) -> bool:
     handle = _top_level_handle(control)
     return bool(handle) and bool(win32gui.IsIconic(handle))
