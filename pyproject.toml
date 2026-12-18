@@ -10,6 +10,8 @@ dependencies = [
     # Windows: UI Automation and Win32.
     "pywin32>=306; sys_platform == 'win32'",
     "uiautomation>=2.0.20; sys_platform == 'win32'",
+    # Windows: background video of one window through Windows.Graphics.Capture.
+    "windows-capture>=2.0; sys_platform == 'win32'",
     # Linux (X11): AT-SPI through gi (3.52 builds against girepository-2.0),
     # and EWMH/XTest through python-xlib.
     "pygobject>=3.52; sys_platform == 'linux'",
