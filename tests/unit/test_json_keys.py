@@ -238,6 +238,83 @@ def test_ui_activate(fake_app, monkeypatch, live):
     assert_contract(tree, ["ui", "activate"], payload, keys)
 
 
+@pytest.mark.parametrize(
+    ("live", "via", "warned"),
+    [
+        ("--no-live", "Value", False),
+        ("--no-live", "keys", True),
+        ("--live", "keys", False),
+    ],
+)
+def test_ui_type(fake_app, monkeypatch, live, via, warned):
+    """input says whether the text went in as real keys; only a background
+    type that fell back to them warns and writes a journal line."""
+    tree, _ = fake_app
+    seen: list[dict] = []
+    done = {"via": via, **({"verified": True} if via == "Value" else {})}
+    monkeypatch.setattr(ui, "find", lambda *a, **k: object())
+    monkeypatch.setattr(ui, "activate_app", lambda *a, **k: None)
+    monkeypatch.setattr(ui, "type_text", lambda text, **k: seen.append(k) or dict(done))
+    payload = call(tree, "--no-shot", live, "ui", "type", "hi", "--into", "Edit:Name")
+    assert seen[0]["ctx"].live is (live == "--live")
+    assert payload["via"] == via and via in documented(tree, "ui", "type")
+    assert payload["input"] == ("background" if via == "Value" else "live")
+    assert ("warning" in payload) is warned
+    assert live_inputs() == (1 if warned else 0)
+    keys = ["typed", "into", "via", "input"]
+    keys += ["verified"] if via == "Value" else []
+    keys += ["warning"] if warned else []
+    assert_contract(tree, ["ui", "type"], payload, keys)
+
+
+@pytest.mark.parametrize("live", ["--live", "--no-live"])
+def test_ui_type_with_no_element_activates_and_types_the_keys(fake_app, monkeypatch, live):
+    """With no --into there is no element to write to: keys in both modes."""
+    tree, _ = fake_app
+    activated: list[object] = []
+    monkeypatch.setattr(ui, "activate_app", lambda ctx, *a, **k: activated.append(ctx))
+    monkeypatch.setattr(ui, "type_text", lambda text, **k: {"via": "keys"})
+    payload = call(tree, "--no-shot", live, "ui", "type", "hi")
+    assert len(activated) == 1
+    assert payload["input"] == "live"
+    assert ("warning" in payload) is (live == "--no-live")
+
+
+@pytest.mark.parametrize(
+    ("live", "text", "via", "warned"),
+    [
+        ("--no-live", "from a pattern", "uia", False),
+        ("--no-live", None, "clipboard", True),
+        ("--live", "from a pattern", "clipboard", False),
+    ],
+)
+def test_ui_read_copy(fake_app, monkeypatch, live, text, via, warned):
+    """Background --copy reads a pattern first; the clipboard is the
+    fallback, with a warning. Live mode always copies."""
+    tree, _ = fake_app
+    monkeypatch.setattr(ui, "find", lambda *a, **k: object())
+    monkeypatch.setattr(ui, "pattern_text", lambda control: text)
+    monkeypatch.setattr(ui, "copy_text", lambda control, **k: "copied")
+    payload = call(tree, "--no-shot", live, "ui", "read", "Edit:Name", "--copy")
+    assert payload["via"] == via and via in documented(tree, "ui", "read")
+    assert payload["text"] == ("copied" if via == "clipboard" else text)
+    assert payload["input"] == ("background" if via == "uia" else "live")
+    assert ("warning" in payload) is warned
+    assert live_inputs() == (1 if warned else 0)
+    keys = ["selector", "via", "text", "input", *(["warning"] if warned else [])]
+    assert_contract(tree, ["ui", "read"], payload, keys)
+
+
+@pytest.mark.parametrize("live", ["--live", "--no-live"])
+def test_ui_read_without_copy_has_no_input(fake_app, monkeypatch, live):
+    tree, _ = fake_app
+    monkeypatch.setattr(ui, "find", lambda *a, **k: object())
+    monkeypatch.setattr(ui, "text_of", lambda control: "value")
+    payload = call(tree, "--no-shot", live, "ui", "read", "Edit:Name")
+    assert payload == {"selector": "Edit:Name", "via": "uia", "text": "value"}
+    assert_contract(tree, ["ui", "read"], payload, ["selector", "via", "text"])
+
+
 def test_ui_keys(fake_app, monkeypatch):
     tree, _ = fake_app
     monkeypatch.setattr(ui, "activate_app", lambda *a, **k: None)

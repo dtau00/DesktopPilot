@@ -41,6 +41,7 @@ from .actions import (
     copy_text,
     hover,
     hover_point,
+    pattern_text,
     popup_roots,
     restore_app,
     scroll,
