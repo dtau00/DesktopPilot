@@ -227,6 +227,75 @@ def test_a_mic_adds_a_dshow_input_and_aac():
     assert after(args, "-c:a") == "aac" and after(args, "-b:a") == "128k"
 
 
+VIDEO_OUT = [
+    "-c:v",
+    "libx264",
+    "-preset",
+    "veryfast",
+    "-crf",
+    "23",
+    "-pix_fmt",
+    "yuv420p",
+    "-vf",
+    "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+    "-movflags",
+    "+faststart",
+]
+
+
+@pytest.mark.windows("the gdigrab and dshow command line")
+def test_the_gdigrab_command_lines_are_pinned():
+    head = ["ffmpeg.exe", "-hide_banner", "-nostats", "-f", "gdigrab", "-framerate", "30"]
+    head += ["-draw_mouse", "1"]
+    tail = [*VIDEO_OUT, "-y", "out.mp4"]
+    box = ["-offset_x", "156", "-offset_y", "156", "-video_size", "1000x800"]
+    assert argv(WINDOW) == [*head, *box, "-i", "desktop", *tail]
+    assert argv(FOLLOW) == [*head, "-i", "title=Untitled - Notepad", *tail]
+    assert argv(SCREEN) == [*head, "-i", "desktop", *tail]
+    region = ["-offset_x", "-100", "-offset_y", "20", "-video_size", "640x480"]
+    assert argv(REGION) == [*head, *region, "-i", "desktop", *tail]
+
+
+WGC = {"kind": "wgc", "hwnd": 42, "width": 1001, "height": 799}
+
+
+def test_rawvideo_input_is_bgra_of_a_fixed_size_on_stdin():
+    assert recording.rawvideo_input_args(640, 480, 25) == [
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "bgra",
+        "-s",
+        "640x480",
+        "-r",
+        "25",
+        "-i",
+        "-",
+    ]
+
+
+def test_a_wgc_window_is_rawvideo_on_stdin_with_no_gdigrab():
+    args = argv(WGC)
+    raw = recording.rawvideo_input_args(1001, 799, 30)
+    assert args == ["ffmpeg.exe", "-hide_banner", "-nostats", *raw, *VIDEO_OUT, "-y", "out.mp4"]
+    assert "gdigrab" not in args and "-draw_mouse" not in args
+
+
+def test_an_odd_wgc_size_goes_in_as_it_is_and_comes_out_even():
+    args = argv(WGC)
+    assert after(args, "-s") == "1001x799"
+    assert after(args, "-vf") == "scale=trunc(iw/2)*2:trunc(ih/2)*2"
+    assert after(args, "-pix_fmt") == "bgra"
+    assert args[args.index("-pix_fmt", args.index("-i")) + 1] == "yuv420p"
+
+
+@pytest.mark.windows("the dshow command line")
+def test_a_wgc_window_with_a_mic_takes_frames_on_stdin_and_sound_from_dshow():
+    args = argv(WGC, mic="Microphone (Realtek Audio)")
+    inputs = [args[i + 1] for i, a in enumerate(args) if a == "-i"]
+    assert inputs == ["-", "audio=Microphone (Realtek Audio)"]
+
+
 # ----------------------------------------------------------------- state
 
 

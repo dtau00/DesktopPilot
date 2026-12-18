@@ -142,11 +142,24 @@ def find_ffprobe() -> Path:
     return _find_tool("ffprobe")
 
 
+def rawvideo_input_args(width: int, height: int, fps: int) -> list[str]:
+    """Raw BGRA frames of a fixed size on ffmpeg's stdin, at a fixed rate."""
+    size = f"{width}x{height}"
+    return ["-f", "rawvideo", "-pix_fmt", "bgra", "-s", size, "-r", str(fps), "-i", "-"]
+
+
 def input_args(target: dict, fps: int) -> list[str]:
     """gdigrab's input: the whole virtual screen, or a box of it in screen
     pixels - a region, or the window's rect at start. A followed window is
     matched by its exact title and copied from its own pixels. On Linux,
-    x11grab of $DISPLAY."""
+    x11grab of $DISPLAY.
+
+    A target of kind "wgc" is a window copied through Windows.Graphics.Capture
+    (core/wgc.py): the supervisor writes its frames to ffmpeg's stdin, so the
+    input is rawvideo of the target's "width" x "height" (the window's size
+    when the capture started; any size, the output filter makes it even)."""
+    if target["kind"] == "wgc":
+        return rawvideo_input_args(target["width"], target["height"], fps)
     if not WINDOWS:
         return linux_recording.input_args(target, fps, linux_recording.display())
     args = ["-f", "gdigrab", "-framerate", str(fps), "-draw_mouse", "1"]
@@ -190,7 +203,8 @@ def ffmpeg_argv(
 ) -> list[str]:
     """The whole command line. No audio at all unless `mic` names a
     DirectShow device (on Linux a PulseAudio source). -nostats keeps the log
-    readable; stdin stays open, since `q` on it is how the recording ends."""
+    readable; stdin stays open, since `q` on it is how the recording ends
+    (for a "wgc" target stdin carries the frames, and closing it ends it)."""
     argv = [str(ffmpeg), "-hide_banner", "-nostats", *input_args(target, fps)]
     if mic and not WINDOWS:
         argv += linux_recording.mic_args(mic)
