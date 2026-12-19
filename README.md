@@ -142,7 +142,7 @@ pilot <app> dialogs   list modal dialogs; --dismiss answers known prompts; --clo
 pilot <app> state     process, windows, dialogs, focus
 pilot <app> shot      screenshot a window or control; crop, zoom, grid
 pilot <app> capture   NAME: screenshot, tree, state, events for a report
-pilot <app> drag-files FILE... --to TARGET [--via TARGET]... [--hold-ms N] [--steps N]
+pilot <app> drag-files FILE... --to TARGET [--via TARGET]... [--hold-ms N] [--steps N] [--effects LIST]
                       OS drag of files with the real pointer; --live only, Windows only
 pilot <app> clip      read | write
 pilot <app> image     annotate | shot | crop | resize | pad | join    (see Images)
@@ -176,8 +176,9 @@ ui click     SEL | --at X,Y [--relative] [--mode auto|invoke|mouse] [--button le
 ui hover     SEL | --at X,Y [--relative] [--dwell S]      (real pointer; stays there)
 ui keys      KEYS [--into SEL]       ({Ctrl}l, {Alt}{F4}, {Shift}{Tab}: ^ % + are typed, not modifiers)
 ui activate  [--selector SEL | --root SEL]                (the same option; default the main window)
-drag-files   FILE... --to TARGET [--via TARGET]... [--hold-ms N] [--steps N]
-             (TARGET: a selector or X,Y; holds --hold-ms at each --via; JSON effect copy|move|link|none)
+drag-files   FILE... --to TARGET [--via TARGET]... [--hold-ms N] [--steps N] [--effects LIST]
+             (TARGET: a selector or X,Y; holds --hold-ms at each --via; --effects default copy;
+              JSON effect copy|move|link|none, allowed)
 ```
 
 `drag-files` drags files onto a window as a user drags them out of
@@ -190,8 +191,11 @@ on a hover appears) to `--to`, and releases. Every file must exist and
 every target must resolve before the pointer moves. It has no background
 route: without `--live` (or `PILOT_LIVE=1`) it fails and moves nothing.
 `effect` is the target's choice; `none` means the target refused the
-drop. The source never deletes a file; a target that moves files itself
-(Explorer, on the same volume) does.
+drop. `--effects` (a comma list of `copy`, `move`, `link`; `allowed`
+in the JSON) names the effects the target may choose. By default the
+target can only copy; pass `--effects copy,move` to let a target such as
+Explorer move the files. The source never deletes a file; a target that
+moves files itself does.
 
 `cdp` adds, per command:
 

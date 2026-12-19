@@ -819,5 +819,6 @@ def test_drag_files(fake_app, monkeypatch, tmp_path):
     assert payload["input"] == "live" and "warning" not in payload
     for effect in ("copy", "move", "link", "none"):
         assert effect in documented(tree, "drag-files")
-    keys = ["effect", "from", "to", "via", "files", "input"]
+    assert payload["allowed"] == ["copy"]
+    keys = ["effect", "allowed", "from", "to", "via", "files", "input"]
     assert_contract(tree, ["drag-files"], payload, keys)
