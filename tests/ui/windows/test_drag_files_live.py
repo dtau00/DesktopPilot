@@ -129,6 +129,18 @@ def test_a_point_target_drops_there(target, files):
     assert payload["effect"] == "copy" and payload["to"] == [x, y] and payload["via"] == []
 
 
+def test_effects_move_lets_the_window_choose_and_keeps_the_files(target, files):
+    """With move allowed too, the effect is the window's choice (it answers
+    copy); either way it moves no file on disk."""
+    handle, drops = target
+    payload = pilot("drag-files", str(files[0]), "--to", WINDOW, "--effects", "copy,move")
+    drop = drops.get(timeout=DROP_TIMEOUT)
+    assert drop["dropped"] == [str(files[0].resolve())]
+    assert payload["allowed"] == ["copy", "move"]
+    assert payload["effect"] in ("copy", "move")
+    assert all(f.exists() for f in files)
+
+
 def test_background_mode_refuses_and_moves_nothing(target, files):
     handle, drops = target
     before = win32api.GetCursorPos()

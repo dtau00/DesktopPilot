@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import struct
 import threading
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
@@ -143,6 +144,50 @@ def test_effect_names(effect, name):
     assert dragdrop.effect_name(effect) == name
 
 
+def test_the_default_effects_are_copy_only():
+    assert dragdrop.DEFAULT_EFFECTS == dragdrop.DROPEFFECT_COPY
+    assert dragdrop.parse_effects("copy") == dragdrop.DEFAULT_EFFECTS
+
+
+@pytest.mark.parametrize(
+    ("text", "mask"),
+    [
+        ("copy", 1),
+        ("move", 2),
+        ("link", 4),
+        ("copy,move", 3),
+        ("move,copy", 3),
+        ("copy,link", 5),
+        ("copy,move,link", 7),
+        ("COPY,Move", 3),
+        (" copy , move ", 3),
+        ("move,move", 2),
+    ],
+)
+def test_effects_parse_to_a_mask(text, mask):
+    assert dragdrop.parse_effects(text) == mask
+
+
+@pytest.mark.parametrize("text", ["", "  ", ",", " , "])
+def test_empty_effects_are_refused(text):
+    with pytest.raises(PilotError, match="copy, move, link"):
+        dragdrop.parse_effects(text)
+
+
+@pytest.mark.parametrize("text", ["delete", "copy,delete", "copy,", "copies", "none"])
+def test_an_unknown_effect_is_refused_with_the_allowed_words(text):
+    with pytest.raises(PilotError, match="copy, move, link"):
+        dragdrop.parse_effects(text)
+
+
+@pytest.mark.parametrize(
+    ("mask", "names"),
+    [(1, ["copy"]), (2, ["move"]), (6, ["move", "link"]), (7, ["copy", "move", "link"])],
+)
+def test_allowed_names_come_in_copy_move_link_order(mask, names):
+    assert dragdrop.effect_names(mask) == names
+
+
 def on(screen):
     left, top, width, height = screen
     return lambda x, y: left <= x < left + width and top <= y < top + height
@@ -192,6 +237,7 @@ def fake_drag(monkeypatch):
     behaviour = {"hresult": dragdrop.DRAGDROP_S_DROP, "effect": 1, "press": True, "ours": True}
 
     def source(drag):
+        behaviour["allowed"] = drag.effects
         drag.hwnd = 77
         drag.ready.set()
         while not drag.cancel.is_set():
@@ -236,6 +282,71 @@ def test_the_drag_presses_moves_holds_and_releases(fake_drag):
     up = next(e for e in log if e[0] == "up")
     assert down[1:] == ui.normalise_point(450, 400, SCREEN)
     assert up[1:] == ui.normalise_point(900, 500, SCREEN)
+
+
+def test_the_drag_allows_copy_only_by_default(fake_drag):
+    _, behaviour = fake_drag
+    dragdrop.drag_files(["a"], [(600, 400)], hold_ms=0, steps=1)
+    assert behaviour["allowed"] == dragdrop.DROPEFFECT_COPY
+
+
+@pytest.mark.parametrize("mask", [2, 3, 7])
+def test_the_drag_passes_the_effects_mask_on(fake_drag, mask):
+    _, behaviour = fake_drag
+    behaviour["effect"] = 2
+    done = dragdrop.drag_files(["a"], [(600, 400)], hold_ms=0, steps=1, effects=mask)
+    assert behaviour["allowed"] == mask and done["effect"] == "move"
+
+
+@pytest.mark.parametrize("mask", [0, 8, 9])
+def test_a_bad_effects_mask_presses_nothing(fake_drag, mask):
+    log, _ = fake_drag
+    with pytest.raises(PilotError, match="effects"):
+        dragdrop.drag_files(["a"], [(600, 400)], hold_ms=0, steps=1, effects=mask)
+    assert log == []
+
+
+@pytest.mark.parametrize("mask", [1, 3, 7])
+def test_the_source_thread_gives_the_mask_to_do_drag_drop(monkeypatch, mask):
+    """The real source thread with OLE and user32 faked: the mask the drag
+    carries is the one DoDragDrop gets."""
+    calls: list = []
+
+    def peek(msg_ref, *args):
+        msg = msg_ref._obj
+        if calls:
+            return 0
+        msg.message, msg.hWnd = dragdrop.WM_LBUTTONDOWN, 77
+        calls.append("peek")
+        return 1
+
+    def do_drag_drop(data, source, effects, effect_ref):
+        calls.append(("DoDragDrop", effects))
+        effect_ref._obj.value = 1
+        return dragdrop.DRAGDROP_S_DROP
+
+    user32 = SimpleNamespace(
+        SetThreadDpiAwarenessContext=lambda *a: 1,
+        MsgWaitForMultipleObjects=lambda *a: 0,
+        PeekMessageW=peek,
+        TranslateMessage=lambda *a: 0,
+        DispatchMessageW=lambda *a: 0,
+        DestroyWindow=lambda *a: 1,
+    )
+    ole32 = SimpleNamespace(
+        OleInitialize=lambda *a: 0, OleUninitialize=lambda: None, DoDragDrop=do_drag_drop
+    )
+    monkeypatch.setattr(dragdrop, "_user32", user32)
+    monkeypatch.setattr(dragdrop, "_ole32", ole32)
+    monkeypatch.setattr(dragdrop, "shell_data_object", lambda paths: None)
+    monkeypatch.setattr(dragdrop, "_source_window", lambda start: 77)
+    monkeypatch.setattr(dragdrop, "DropSource", lambda cancel: SimpleNamespace(pointer=None))
+    monkeypatch.setattr(dragdrop, "release", lambda obj: None)
+    drag = dragdrop._Drag(paths=["a"], start=(1, 2), effects=mask)
+    dragdrop._source_thread(drag)
+    assert drag.error is None
+    assert calls == ["peek", ("DoDragDrop", mask)]
+    assert (drag.hresult, drag.effect) == (dragdrop.DRAGDROP_S_DROP, 1)
 
 
 def test_a_refused_drop_is_effect_none(fake_drag):
@@ -295,8 +406,8 @@ def fake_command(monkeypatch):
     monkeypatch.setattr(ui, "virtual_screen_rect", lambda: SCREEN)
     monkeypatch.setattr(ui, "find", lambda *a, **k: pytest.fail("found a selector"))
 
-    def drag(paths, points, *, hold_ms, steps):
-        seen.update(paths=paths, points=points, hold_ms=hold_ms, steps=steps)
+    def drag(paths, points, *, hold_ms, steps, effects):
+        seen.update(paths=paths, points=points, hold_ms=hold_ms, steps=steps, effects=effects)
         return {"effect": "copy", "from": [1, 2]}
 
     monkeypatch.setattr(dragdrop, "drag_files", drag)
@@ -311,6 +422,7 @@ def test_the_command_drags_in_live_mode(files, fake_command):
     assert code == 0, payload
     assert payload == {
         "effect": "copy",
+        "allowed": ["copy"],
         "from": [1, 2],
         "to": [300, 200],
         "via": [[10, 20], [30, 40]],
@@ -319,6 +431,31 @@ def test_the_command_drags_in_live_mode(files, fake_command):
     }
     assert fake_command["points"] == [(10, 20), (30, 40), (300, 200)]
     assert (fake_command["hold_ms"], fake_command["steps"]) == (100, 3)
+    assert fake_command["effects"] == dragdrop.DROPEFFECT_COPY
+
+
+@pytest.mark.parametrize(
+    ("text", "mask", "allowed"),
+    [
+        ("copy", 1, ["copy"]),
+        ("move", 2, ["move"]),
+        ("copy,move", 3, ["copy", "move"]),
+        ("Link, MOVE ,copy", 7, ["copy", "move", "link"]),
+    ],
+)
+def test_the_command_passes_effects_through(files, fake_command, text, mask, allowed):
+    code, payload = invoke("--live", "drag-files", str(files[0]), "--to", "1,1", "--effects", text)
+    assert code == 0, payload
+    assert fake_command["effects"] == mask and payload["allowed"] == allowed
+
+
+@pytest.mark.parametrize("text", ["", "delete", "copy,nope"])
+def test_the_command_refuses_bad_effects_before_any_target(files, fake_command, monkeypatch, text):
+    resolved = []
+    monkeypatch.setattr(dragdrop, "resolve_points", lambda *a, **k: resolved.append(a))
+    code, payload = invoke("--live", "drag-files", str(files[0]), "--to", "1,1", "--effects", text)
+    assert code == 1 and "copy, move, link" in payload["message"]
+    assert resolved == [] and fake_command == {}
 
 
 def test_the_command_takes_live_mode_from_the_env(files, fake_command, monkeypatch):

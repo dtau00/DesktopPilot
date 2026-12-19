@@ -55,7 +55,9 @@ DRAGDROP_S_CANCEL = 0x00040101
 DRAGDROP_S_USEDEFAULTCURSORS = 0x00040102
 MK_LBUTTON = 0x0001
 DROPEFFECT_COPY, DROPEFFECT_MOVE, DROPEFFECT_LINK = 1, 2, 4
-ALLOWED_EFFECTS = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK
+EFFECTS = {"copy": DROPEFFECT_COPY, "move": DROPEFFECT_MOVE, "link": DROPEFFECT_LINK}
+ALL_EFFECTS = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK
+DEFAULT_EFFECTS = DROPEFFECT_COPY  # a target can copy only, unless the caller allows more
 
 _POINT = re.compile(r"^\s*(-?\d+)\s*,\s*(-?\d+)\s*$")
 
@@ -95,6 +97,29 @@ def check_options(steps: int, hold_ms: int) -> None:
         raise PilotError(f"--steps is 1 or more; got {steps}")
     if hold_ms < 0:
         raise PilotError(f"--hold-ms is 0 or more; got {hold_ms}")
+
+
+def parse_effects(text: str) -> int:
+    """--effects as a DROPEFFECT mask: a comma list of copy, move and link
+    (any case, spaces allowed). Empty or an unknown word is refused."""
+    words = [w.strip().lower() for w in text.split(",")]
+    allowed = ", ".join(EFFECTS)
+    if not any(words):
+        raise PilotError(f"--effects names one or more of {allowed}; got {text!r}")
+    unknown = [w for w in words if w not in EFFECTS]
+    if unknown:
+        raise PilotError(
+            f"--effects takes {allowed}; unknown: {', '.join(repr(w) for w in unknown)}"
+        )
+    mask = 0
+    for word in words:
+        mask |= EFFECTS[word]
+    return mask
+
+
+def effect_names(mask: int) -> list[str]:
+    """The effects a mask allows, in copy, move, link order."""
+    return [name for name, bit in EFFECTS.items() if mask & bit]
 
 
 def effect_name(effect: int) -> str:
@@ -455,6 +480,7 @@ class _Drag:
 
     paths: list[str]
     start: tuple[int, int]
+    effects: int = DEFAULT_EFFECTS
     ready: threading.Event = field(default_factory=threading.Event)
     pressed: threading.Event = field(default_factory=threading.Event)
     done: threading.Event = field(default_factory=threading.Event)
@@ -530,7 +556,7 @@ def _source_thread(drag: _Drag) -> None:
                     drag.pressed.set()
                     effect = ctypes.c_ulong(0)
                     drag.hresult = _ole32.DoDragDrop(
-                        data, source.pointer, ALLOWED_EFFECTS, ctypes.byref(effect)
+                        data, source.pointer, drag.effects, ctypes.byref(effect)
                     )
                     drag.effect = effect.value
                     return
@@ -560,14 +586,18 @@ def drag_files(
     *,
     hold_ms: int = DEFAULT_HOLD_MS,
     steps: int = DEFAULT_STEPS,
+    effects: int = DEFAULT_EFFECTS,
 ) -> dict:
     """Drag the files with the real pointer through `waypoints` (via points,
-    then the drop target) and drop them on the last one. Returns effect
-    (copy | move | link | none) and from (the start point)."""
+    then the drop target) and drop them on the last one. `effects` is the
+    DROPEFFECT mask the target may choose from (default copy only). Returns
+    effect (copy | move | link | none) and from (the start point)."""
     ensure_supported()
     check_options(steps, hold_ms)
+    if not effects or effects & ~ALL_EFFECTS:
+        raise PilotError(f"effects is a mask of copy, move and link bits; got {effects}")
     start = start_point(waypoints[0], on_a_monitor)
-    drag = _Drag(paths=paths, start=start)
+    drag = _Drag(paths=paths, start=start, effects=effects)
     worker = threading.Thread(target=_source_thread, args=(drag,), daemon=True)
     worker.start()
     pressed = released = False

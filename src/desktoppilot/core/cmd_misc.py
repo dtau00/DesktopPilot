@@ -294,22 +294,29 @@ def add_single_commands(root: typer.Typer) -> None:
         steps: int = typer.Option(
             dragdrop.DEFAULT_STEPS, "--steps", help="Pointer moves from one point to the next."
         ),
+        effects: str = typer.Option(
+            "copy",
+            "--effects",
+            help="The effects the target may choose: a comma list of copy, move, link.",
+        ),
         timeout: float = typer.Option(
             ui.DEFAULT_TIMEOUT, help="Seconds to wait for each selector's element."
         ),
     ):
-        """Drag files onto a window as a user drags them out of Explorer: an OS drag (OLE DoDragDrop, CF_HDROP and the shell's formats) from a small source window near the first point, with the real pointer moved in --steps steps through each --via point (held --hold-ms there) to --to, where the button comes up. A target is a selector (its element's centre) or 'X,Y' screen coordinates. Every file must exist and every target must resolve before the pointer moves; the --to window comes to the front first. Live only: without --live (or PILOT_LIVE=1) it fails and moves nothing. Windows only: on Linux it fails as unsupported. The source never deletes a file: a target that moves files itself (Explorer, same volume) does so. JSON: effect (copy|move|link|none, the target's choice; none when it refused the drop), from \\[x, y] (the start point), to \\[x, y], via (list of \\[x, y]), files (count), input (live)."""
+        """Drag files onto a window as a user drags them out of Explorer: an OS drag (OLE DoDragDrop, CF_HDROP and the shell's formats) from a small source window near the first point, with the real pointer moved in --steps steps through each --via point (held --hold-ms there) to --to, where the button comes up. A target is a selector (its element's centre) or 'X,Y' screen coordinates. Every file must exist and every target must resolve before the pointer moves; the --to window comes to the front first. Live only: without --live (or PILOT_LIVE=1) it fails and moves nothing. Windows only: on Linux it fails as unsupported. By default the target can only copy; pass --effects copy,move to let a target such as Explorer move the files. The source never deletes a file: a target that moves files itself does so. JSON: effect (copy|move|link|none, the target's choice; none when it refused the drop), allowed (the --effects names, in copy, move, link order), from \\[x, y] (the start point), to \\[x, y], via (list of \\[x, y]), files (count), input (live)."""
 
         def body():
             actx = app_context(ctx)
             dragdrop.ensure_supported()
             policy.require_live(actx, "drag-files")
             dragdrop.check_options(steps, hold_ms)
+            mask = dragdrop.parse_effects(effects)
             paths = dragdrop.check_files(files)
             points = dragdrop.resolve_points([*(via or []), to], actx, timeout=timeout)
-            done = dragdrop.drag_files(paths, points, hold_ms=hold_ms, steps=steps)
+            done = dragdrop.drag_files(paths, points, hold_ms=hold_ms, steps=steps, effects=mask)
             result = {
                 "effect": done["effect"],
+                "allowed": dragdrop.effect_names(mask),
                 "from": done["from"],
                 "to": list(points[-1]),
                 "via": [list(p) for p in points[:-1]],
