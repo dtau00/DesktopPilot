@@ -56,6 +56,16 @@ def is_live(ctx: AppContext | None) -> bool:
     return ctx is None or getattr(ctx, "live", DEFAULT_LIVE)
 
 
+def require_live(ctx: AppContext | None, command: str) -> None:
+    """Refuse a command that only exists as real input unless live mode is
+    on: it has no background route to fall back from."""
+    if not is_live(ctx):
+        raise PilotError(
+            f"{command} moves the real pointer and has no background route: pass --live "
+            f"(pilot <app> --live {command} ...) or set {ENV_VAR}=1"
+        )
+
+
 def note(ctx: AppContext | None, command: str, result: dict[str, Any], action: str) -> dict:
     """Mark a result whose action used the real pointer or keyboard.
 

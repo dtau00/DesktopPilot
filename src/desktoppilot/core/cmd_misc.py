@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import typer
 
-from . import apps, artifacts, clip, fallback, imaging, ui, winevents
+from . import apps, artifacts, clip, dragdrop, fallback, imaging, policy, ui, winevents
 from . import dialogs as dialogs_mod
 from . import state as state_mod
 from .annotate import Frame
@@ -16,6 +16,13 @@ from .registry import AppContext
 
 KIND_OPTION = typer.Option(
     None, "--kind", help=f"Only this kind; repeatable. One of {', '.join(winevents.KINDS)}."
+)
+
+DRAG_FILES_ARG = typer.Argument(..., metavar="FILE...", help="Files or folders to drag.")
+DRAG_VIA_OPTION = typer.Option(
+    None,
+    "--via",
+    help="A point to pass on the way and hold at (a selector or 'X,Y'); repeatable, in order.",
 )
 
 
@@ -268,6 +275,49 @@ def add_single_commands(root: typer.Typer) -> None:
             return {"path": path, **payload}
 
         run_for(ctx, "shot", body)
+
+    @root.command("drag-files", short_help="Drag files onto a window with the real pointer.")
+    def drag_files_cmd(
+        ctx: typer.Context,
+        files: list[str] = DRAG_FILES_ARG,
+        to: str = typer.Option(
+            ...,
+            "--to",
+            help="The drop target: a selector or 'X,Y' screen coordinates. " + SELECTOR_HELP,
+        ),
+        via: list[str] = DRAG_VIA_OPTION,
+        hold_ms: int = typer.Option(
+            dragdrop.DEFAULT_HOLD_MS,
+            "--hold-ms",
+            help="Milliseconds to hold at each --via point, so UI that opens on a hover appears.",
+        ),
+        steps: int = typer.Option(
+            dragdrop.DEFAULT_STEPS, "--steps", help="Pointer moves from one point to the next."
+        ),
+        timeout: float = typer.Option(
+            ui.DEFAULT_TIMEOUT, help="Seconds to wait for each selector's element."
+        ),
+    ):
+        """Drag files onto a window as a user drags them out of Explorer: an OS drag (OLE DoDragDrop, CF_HDROP and the shell's formats) from a small source window near the first point, with the real pointer moved in --steps steps through each --via point (held --hold-ms there) to --to, where the button comes up. A target is a selector (its element's centre) or 'X,Y' screen coordinates. Every file must exist and every target must resolve before the pointer moves; the --to window comes to the front first. Live only: without --live (or PILOT_LIVE=1) it fails and moves nothing. Windows only: on Linux it fails as unsupported. The source never deletes a file: a target that moves files itself (Explorer, same volume) does so. JSON: effect (copy|move|link|none, the target's choice; none when it refused the drop), from \\[x, y] (the start point), to \\[x, y], via (list of \\[x, y]), files (count), input (live)."""
+
+        def body():
+            actx = app_context(ctx)
+            dragdrop.ensure_supported()
+            policy.require_live(actx, "drag-files")
+            dragdrop.check_options(steps, hold_ms)
+            paths = dragdrop.check_files(files)
+            points = dragdrop.resolve_points([*(via or []), to], actx, timeout=timeout)
+            done = dragdrop.drag_files(paths, points, hold_ms=hold_ms, steps=steps)
+            result = {
+                "effect": done["effect"],
+                "from": done["from"],
+                "to": list(points[-1]),
+                "via": [list(p) for p in points[:-1]],
+                "files": len(paths),
+            }
+            return policy.note(actx, "drag-files", result, "drag-files")
+
+        run_for(ctx, "drag-files", body)
 
     @root.command(
         "capture", short_help="Dump screenshot, tree, state and events for a failure report."

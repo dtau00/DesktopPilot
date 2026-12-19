@@ -803,3 +803,21 @@ def test_shot(fake_app, monkeypatch, tmp_path, printed):
     keys = ["path", "origin", "size", "scale", "image_size", "resample", "clipped"]
     keys += ["occluded", "capture", "grid", *([] if printed else ["warning"])]
     assert_contract(tree, ["shot"], payload, keys)
+
+
+def test_drag_files(fake_app, monkeypatch, tmp_path):
+    from desktoppilot.core import dragdrop
+
+    tree, _ = fake_app
+    dropped = tmp_path / "a.txt"
+    dropped.write_text("a")
+    monkeypatch.setattr(dragdrop, "WINDOWS", True)
+    monkeypatch.setattr(ui, "activate_app", lambda *a, **k: None)
+    monkeypatch.setattr(ui, "virtual_screen_rect", lambda: (0, 0, 1920, 1080))
+    monkeypatch.setattr(dragdrop, "drag_files", lambda *a, **k: {"effect": "copy", "from": [1, 2]})
+    payload = call(tree, "--no-shot", "--live", "drag-files", str(dropped), "--to", "5,6")
+    assert payload["input"] == "live" and "warning" not in payload
+    for effect in ("copy", "move", "link", "none"):
+        assert effect in documented(tree, "drag-files")
+    keys = ["effect", "from", "to", "via", "files", "input"]
+    assert_contract(tree, ["drag-files"], payload, keys)

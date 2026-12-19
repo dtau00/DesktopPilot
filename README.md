@@ -142,6 +142,8 @@ pilot <app> dialogs   list modal dialogs; --dismiss answers known prompts; --clo
 pilot <app> state     process, windows, dialogs, focus
 pilot <app> shot      screenshot a window or control; crop, zoom, grid
 pilot <app> capture   NAME: screenshot, tree, state, events for a report
+pilot <app> drag-files FILE... --to TARGET [--via TARGET]... [--hold-ms N] [--steps N]
+                      OS drag of files with the real pointer; --live only, Windows only
 pilot <app> clip      read | write
 pilot <app> image     annotate | shot | crop | resize | pad | join    (see Images)
 pilot <app> events    list | mark | dumps    (crash records; see Events)
@@ -174,7 +176,22 @@ ui click     SEL | --at X,Y [--relative] [--mode auto|invoke|mouse] [--button le
 ui hover     SEL | --at X,Y [--relative] [--dwell S]      (real pointer; stays there)
 ui keys      KEYS [--into SEL]       ({Ctrl}l, {Alt}{F4}, {Shift}{Tab}: ^ % + are typed, not modifiers)
 ui activate  [--selector SEL | --root SEL]                (the same option; default the main window)
+drag-files   FILE... --to TARGET [--via TARGET]... [--hold-ms N] [--steps N]
+             (TARGET: a selector or X,Y; holds --hold-ms at each --via; JSON effect copy|move|link|none)
 ```
+
+`drag-files` drags files onto a window as a user drags them out of
+Explorer: the system's own drag loop (OLE `DoDragDrop`, with the shell's
+data object: `CF_HDROP` and the shell formats), so any drop target sees a
+normal file drag. It starts on a small source window of its own near the
+first point, moves the real pointer in `--steps` steps through each
+`--via` point (it holds there `--hold-ms`, default 500, so UI that opens
+on a hover appears) to `--to`, and releases. Every file must exist and
+every target must resolve before the pointer moves. It has no background
+route: without `--live` (or `PILOT_LIVE=1`) it fails and moves nothing.
+`effect` is the target's choice; `none` means the target refused the
+drop. The source never deletes a file; a target that moves files itself
+(Explorer, on the same volume) does.
 
 `cdp` adds, per command:
 
@@ -554,6 +571,8 @@ platform (`exe`, `window_class`, `args`, ...). See Plugins.
   is not matched by its own name: copy the binary instead (see Testing).
 - **GTK4 rects can be about 5 px off.** Prefer a pattern to a pointer click.
 - No `hang`, `dotnet` or `wer` events: Linux records none.
+- No `drag-files`: it drives the Windows drag loop (OLE). The command fails
+  with a PilotError that says so.
 
 **Testing:** test on a scratch instance, bound with `PILOT_<APP>_PID`.
 For Chrome, `pilot chrome scratch start` starts one and prints the binding.
