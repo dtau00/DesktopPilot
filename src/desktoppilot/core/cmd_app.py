@@ -43,22 +43,33 @@ def app_group() -> typer.Typer:
         pin_size: bool = typer.Option(
             True, help="Resize to the profile's window_size (DIPs, scaled by the DPI)."
         ),
+        medium: bool = typer.Option(
+            False,
+            "--medium",
+            help="Start it at the desktop shell's integrity level (medium), as Explorer "
+            "starts it, even when pilot runs elevated: UIPI drops a drag from Explorer "
+            "into an elevated app. Windows only; an adopt ignores it.",
+        ),
     ):
-        """Start the app, or adopt a running one. Bound (PILOT_<APP>_PID set), it only adopts that instance. JSON: app, profile, running, pids, working_set_mb, session, session_error, status_errors, bound_pid, bound_by, window, windows (as app status), adopted, killed, hwnd, ready, layout (the size it pinned; null when adopted or not pinned)."""
+        """Start the app, or adopt a running one. Bound (PILOT_<APP>_PID set), it only adopts that instance. JSON: app, profile, running, pids, working_set_mb, integrity, session, session_error, status_errors, bound_pid, bound_by, window, windows (as app status), adopted, killed, hwnd, ready, layout (the size it pinned; null when adopted or not pinned)."""
         run(
             lambda: apps.launch(
-                app_context(ctx), extra_args=list(args or []), fresh=fresh, pin_size=pin_size
+                app_context(ctx),
+                extra_args=list(args or []),
+                fresh=fresh,
+                pin_size=pin_size,
+                medium=medium,
             )
         )
 
     @group.command("attach")
     def app_attach(ctx: typer.Context):
-        """Record a session for an already-running app. JSON: app, profile, running, pids, working_set_mb, session, session_error, status_errors, bound_pid, bound_by, window, windows (as app status), hwnd."""
+        """Record a session for an already-running app. JSON: app, profile, running, pids, working_set_mb, integrity, session, session_error, status_errors, bound_pid, bound_by, window, windows (as app status), hwnd."""
         run(lambda: apps.attach(app_context(ctx)))
 
     @group.command("status")
     def app_status(ctx: typer.Context):
-        """Is it running, which pids, how much memory, which windows, and the main window's size in DIPs at the display's current scale. With PILOT_<APP>_PID set (APP: the profile name upper-cased, - as _), every app command sees that pid and its descendants only. JSON: app, profile, running, pids, working_set_mb (per pid), session, session_error, status_errors, bound_pid (the binding, or null), bound_by (the variable that set it), window, windows; a plugin adds its own."""
+        """Is it running, which pids, how much memory, which windows, and the main window's size in DIPs at the display's current scale. With PILOT_<APP>_PID set (APP: the profile name upper-cased, - as _), every app command sees that pid and its descendants only. JSON: app, profile, running, pids, working_set_mb (per pid), integrity (per pid: medium, high, ...; null when unknown or off Windows), session, session_error, status_errors, bound_pid (the binding, or null), bound_by (the variable that set it), window, windows; a plugin adds its own."""
         run(lambda: apps.status(app_context(ctx)))
 
     @group.command("kill")

@@ -135,7 +135,7 @@ A failure prints `{"error": KIND, "message": ...}` (sometimes `details`;
 One line per group. The flags are in `--help` (`pilot word doc open --help`).
 
 ```
-pilot <app> app       launch | attach | status | kill | resize [W H] [--pid N | --hwnd H]
+pilot <app> app       launch [--medium] | attach | status | kill | resize [W H] [--pid N | --hwnd H]
 pilot <app> ui        tree | find | read | click | hover | type | set-value | select |
                       scroll | count | expand | keys | wait | windows | close | activate
 pilot <app> dialogs   list modal dialogs; --dismiss answers known prompts; --close closes all
@@ -144,16 +144,20 @@ pilot <app> shot      screenshot a window or control; crop, zoom, grid
 pilot <app> capture   NAME: screenshot, tree, state, events for a report
 pilot <app> drag-files FILE... --to TARGET [--via TARGET]... [--hold-ms N] [--steps N] [--effects LIST]
                       OS drag of files with the real pointer; --live only, Windows only
+pilot <app> window    info | list | wait | move    (Win32 window state; Windows only)
+pilot <app> logfile   mark | since | wait    (an app's log file after a marker)
+pilot <app> pixel     X,Y... [--until RGB | --until-not RGB]   (screen colours; time a change)
 pilot <app> clip      read | write
 pilot <app> image     annotate | shot | crop | resize | pad | join    (see Images)
 pilot <app> events    list | mark | dumps    (crash records; see Events)
 pilot <app> record    start | stop | status | gif    (MP4 through ffmpeg; see Recording)
 
-pilot word doc        open | new | read | find | select | insert | save | save-as | close | comments | revisions
+pilot word doc        open | new | list | activate | close-extra | read | find | select | insert |
+                      save | save-as | close | comments | revisions
 pilot word ribbon     tabs | controls | click "Tab>Control"
 pilot word pane       read
 pilot word backstage  open | close | show
-pilot word addin      windows | close
+pilot word addin      windows | close | load-behavior PROGID [--set N]
 pilot word layout     page layout around the view, over COM
 pilot word visible    what UIA says is on screen, mapped to Word positions
 
@@ -179,6 +183,15 @@ ui activate  [--selector SEL | --root SEL]                (the same option; defa
 drag-files   FILE... --to TARGET [--via TARGET]... [--hold-ms N] [--steps N] [--effects LIST]
              (TARGET: a selector or X,Y; holds --hold-ms at each --via; --effects default copy;
               JSON effect copy|move|link|none, allowed)
+window info  [SEL] | --hwnd H | --foreground | --at X,Y | --class C [--title T]
+window list  [--pid N]... [--process IMAGE] [--class C] [--title T] [--hidden] [--any-app]
+window wait  [SEL] | --hwnd H | --foreground | --class C [--title T]
+             [--until COND]... [--above H2 | --below H2] [--timeout S]
+             (COND: visible hidden cloaked uncloaked shown foreground background topmost
+              not-topmost minimized maximized normal gone; every one must hold)
+window move  [SEL] | --hwnd H | --class C [--title T]  [--rect X,Y,W,H] [--state maximized|minimized|normal]
+window taskbar                 window taskbar-click APP [--timeout S]   (live only; Windows 11)
+logfile mark FILE        logfile since|wait FILE --offset N [--grep RE] [-i] [--limit N]
 ```
 
 `drag-files` drags files onto a window as a user drags them out of
@@ -196,6 +209,70 @@ in the JSON) names the effects the target may choose. By default the
 target can only copy; pass `--effects copy,move` to let a target such as
 Explorer move the files. The source never deletes a file; a target that
 moves files itself does.
+
+While the drag runs, the caller can sample state in another process. Start
+it in the background and read its JSON after:
+
+```powershell
+$env:PILOT_LIVE = '1'
+$p = Start-Process pilot -ArgumentList 'desktop','drag-files','C:\docs\a.docx','--to','win:MyApp',
+     '--hold-ms','1500' -RedirectStandardOutput C:\temp\run\drag.json -NoNewWindow -PassThru
+pilot desktop window wait --class MyPanel --until shown --timeout 5   # sample during the hold
+$p.WaitForExit(); Get-Content C:\temp\run\drag.json
+```
+
+`window` reads what Win32 and DWM say about one window, with no input and
+no foreground: class, title, process and its integrity level, visible,
+cloaked (a DWM-hidden window is visible but not on screen), topmost,
+minimized, maximized, its rect, child or popup, owner and root owner, its
+z order among top-level windows (`z`; `z_shown` counts only the shown ones,
+0 = on top), and whether it is the foreground window. `info --at X,Y`
+gives the window a user sees at a point and the deepest window there.
+`wait` is an assert with a timeout: it polls until every `--until`
+condition holds (a toolbar that cloaks, a dialog that takes the
+foreground) and, with `--above H2` or `--below H2`, the window's top-level
+window is above or below the other one in z order. A timeout fails with
+`Timeout`; its `details` hold the last look, so a failed assert shows the
+state it saw:
+
+```powershell
+pilot desktop window wait --hwnd 1234 --until uncloaked --until not-topmost --below 5678 --timeout 3
+```
+
+`taskbar` lists the app buttons on the Windows 11 taskbar (UI Automation;
+`running` is the window count, 0 for a pinned app that does not run).
+`taskbar-click APP` brings an app to the front as a user does: a click on
+its button with the real pointer, then a wait until the foreground
+changes (or a minimized foreground window comes back). It refuses a
+pinned app that does not run and a button with more than one window (a
+click opens the thumbnails), and it needs `--live`. A click on the button
+of the app in front minimizes it. `move --rect` and `--state minimized` never take
+the foreground; `--state maximized` and `normal` do (Windows activates the
+window) and say so. To put an Explorer window at a rect for a drop test:
+
+```powershell
+Start-Process explorer.exe C:\docs\inbox
+pilot desktop window wait --class CabinetWClass --title inbox --until shown
+pilot desktop window move --class CabinetWClass --title inbox --rect 600,400,450,330
+pilot desktop --live ui activate --root "win:inbox"     # only if it must be in front
+```
+
+`logfile` reads an app's text log after a marker: `mark FILE` gives the
+offset (its size now), `since FILE --offset N [--grep RE]` the lines after
+it, and `wait ... --grep RE` waits for a matching line. A line counts once
+it ends with a newline; a file shorter than the offset was rotated and is
+read from the start (`reset`). `pixel X,Y...` reads screen colours (a screen
+copy: a window on top shows); `--until` or `--until-not` polls one point
+and gives `waited_ms`, to time a visual change.
+
+`app launch --medium` starts the app at the desktop shell's integrity level
+(the shell's token, as Explorer starts apps), even when pilot runs
+elevated. Windows blocks a drop from a lower level into a higher one
+(UIPI), so an app that an elevated agent started never takes a file
+dragged out of Explorer. `drag-files` comes from pilot itself and needs no
+`--medium`. `app status` gives each pid's `integrity`. COM does not cross
+the levels: an elevated pilot cannot reach a medium Word over COM (see the
+word NOTES).
 
 `cdp` adds, per command:
 
@@ -577,6 +654,10 @@ platform (`exe`, `window_class`, `args`, ...). See Plugins.
 - No `hang`, `dotnet` or `wer` events: Linux records none.
 - No `drag-files`: it drives the Windows drag loop (OLE). The command fails
   with a PilotError that says so.
+- No `window` group: cloaking, extended styles and z order are Win32 and
+  DWM state. It fails with a PilotError that says so. `app launch --medium`
+  fails the same way, and `app status` gives `integrity` null. `logfile`
+  and `pixel` work.
 
 **Testing:** test on a scratch instance, bound with `PILOT_<APP>_PID`.
 For Chrome, `pilot chrome scratch start` starts one and prints the binding.

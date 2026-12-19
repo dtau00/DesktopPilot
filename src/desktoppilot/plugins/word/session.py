@@ -259,6 +259,30 @@ def reset_load_behavior(name: str, *, key: str | None = None) -> list[dict]:
     return report
 
 
+def set_load_behavior(name: str, value: int, *, key: str | None = None) -> list[dict]:
+    """Write LoadBehavior `value` into every registration of the add-in
+    `name` (only `key`, when given). HKLM is written only by an elevated
+    process - otherwise it is reported, not written. Word reads it at its
+    next start. Returns one {"key", "before", "after", "set"[, "reason"]}
+    per registration."""
+    if not 0 <= value <= 0xFFFF:
+        raise PilotError(f"LoadBehavior is a small number (0, 2, 3, 8, 9, 16); got {value}")
+    report: list[dict] = []
+    for found in registrations(name):
+        if key is not None and found["key"].casefold() != key.casefold():
+            continue
+        before = found["LoadBehavior"]
+        entry = {"key": found["key"], "before": before, "after": before, "set": False}
+        if found["hive"] == winreg.HKEY_LOCAL_MACHINE and not _is_admin():
+            entry["reason"] = "HKLM needs an elevated process; run it as admin"
+        else:
+            with winreg.OpenKey(found["hive"], found["path"], 0, winreg.KEY_SET_VALUE) as h:
+                winreg.SetValueEx(h, "LoadBehavior", 0, winreg.REG_DWORD, value)
+            entry |= {"after": value, "set": True}
+        report.append(entry)
+    return report
+
+
 def _is_admin() -> bool:
     try:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())

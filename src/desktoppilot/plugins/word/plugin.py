@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from desktoppilot.core import integrity
 from desktoppilot.core.profiles import Profile
 from desktoppilot.core.registry import AppContext, Registry
 
@@ -85,12 +86,19 @@ def addins_loaded(ctx: AppContext) -> bool:
     """Usable means the object model answers and the VSTO add-ins have
     connected - a ribbon click a beat earlier does nothing. An add-in that
     stays down does not fail a plain Word launch: its JSON (the status hook)
-    names it in `addins_not_connected`."""
+    names it in `addins_not_connected`. A Word started below pilot's
+    integrity level (`app launch --medium` from an elevated pilot) is ready
+    once its window is: COM cannot reach it."""
     session.reap_prompts(ctx.profile)
+    if integrity.below_us(session.owned_pids(ctx)):
+        # COM cannot reach a Word below our integrity level; its window is all we can wait on.
+        return True
     app = com.attach(ctx.profile, timeout=5.0)
     session.wait_for_addins(app)
     return True
 
 
 def quit_word(ctx: AppContext) -> str:
+    if integrity.below_us(session.owned_pids(ctx)):
+        return "not asked: COM cannot reach a Word below pilot's integrity level"
     return session.quit_word(ctx.profile)

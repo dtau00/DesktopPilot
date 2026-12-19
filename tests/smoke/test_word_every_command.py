@@ -700,6 +700,56 @@ def test_events_mark_list_and_dumps_twice(word):
         assert all(d["app"] == "WINWORD.EXE" for d in dumps["dumps"])
 
 
+def test_doc_list_activate_and_close_extra_twice(opened, scratch):
+    second = scratch / "second.docx"
+    shutil.copy(opened, second)
+    ok("doc", "open", str(second))
+    for _ in range(2):
+        names = [d["name"] for d in ok("doc", "list")["documents"]]
+        assert sorted(names) == sorted([opened.name, second.name])
+        assert ok("doc", "activate", opened.name)["active"] == opened.name
+        assert ok("doc", "activate", str(second))["active"] == second.name
+    first = ok("doc", "close-extra", "--keep", opened.name)
+    assert first["closed"] == [second.name] and first["kept"] == [opened.name]
+    again = ok("doc", "close-extra", "--keep", opened.name)
+    assert again["closed"] == [] and again["kept"] == [opened.name]
+    assert [d["name"] for d in ok("doc", "list")["documents"]] == [opened.name]
+
+
+def test_window_pixel_and_logfile_twice(opened, scratch):
+    log = scratch / "app.log"
+    log.write_text("before\n", encoding="utf-8")
+    for round_ in range(2):
+        info = ok("window", "info")
+        assert info["class"] == "OpusApp" and info["process"].casefold() == "winword.exe"
+        assert info["integrity"] and info["root"] == info["hwnd"]
+        listed = ok("window", "list")["windows"]
+        assert info["hwnd"] in [w["hwnd"] for w in listed]
+        waited = ok("window", "wait", "--until", "visible", "--timeout", "5")
+        assert waited["window"]["hwnd"] == info["hwnd"]
+        left, top, right, bottom = info["rect"]
+        box = f"{left},{top},{right - left},{bottom - top}"
+        moved = ok("window", "move", "--rect", box)
+        assert moved["input"] == "background" and moved["window"]["rect"] == info["rect"]
+        pixel = ok("pixel", f"{left + 20},{top + 20}")
+        assert len(pixel["pixels"][0]["rgb"]) == 3
+        mark = ok("logfile", "mark", str(log))
+        with open(log, "a", encoding="utf-8") as handle:
+            handle.write(f"round {round_} READY\n")
+        since = ok("logfile", "since", str(log), "--offset", str(mark["offset"]))
+        assert since["lines"] == [f"round {round_} READY"]
+        waited_line = ok(
+            "logfile", "wait", str(log), "--offset", str(mark["offset"]), "--grep", "ready", "-i"
+        )
+        assert waited_line["count"] == 1
+
+
+def test_addin_load_behavior_reads_twice(word):
+    for _ in range(2):
+        read = ok("addin", "load-behavior", "NoSuch.PilotAddin")
+        assert read["registrations"] == [] and read["effective"] is None
+
+
 def test_lifecycle_kill_launch_kill(word, scratch_doc):
     close_all_docs()
     pids = ok("app", "status")["pids"]

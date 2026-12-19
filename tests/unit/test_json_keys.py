@@ -24,6 +24,7 @@ STATUS = [
     "running",
     "pids",
     "working_set_mb",
+    "integrity",
     "session",
     "session_error",
     "status_errors",

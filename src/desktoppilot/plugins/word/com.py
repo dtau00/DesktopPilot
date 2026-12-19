@@ -13,8 +13,8 @@ from collections.abc import Callable
 import pythoncom
 import win32com.client
 
-from desktoppilot.core import apps
-from desktoppilot.core.errors import AppNotRunning
+from desktoppilot.core import apps, integrity
+from desktoppilot.core.errors import AppNotRunning, PilotError
 from desktoppilot.core.profiles import Profile
 from desktoppilot.core.util import wait_until
 
@@ -95,6 +95,8 @@ def attach(profile: Profile | None = None, *, timeout: float = 60.0, reap: Calla
 
     pythoncom.CoInitialize()
     owned = session.require_owned(profile) if profile is not None else None
+    if owned and (lower := integrity.below_us(owned)):
+        raise PilotError(cross_integrity_message(lower))
 
     def try_attach():
         if reap is not None:
@@ -108,6 +110,17 @@ def attach(profile: Profile | None = None, *, timeout: float = 60.0, reap: Calla
     if owned is not None:
         session.check_com_owner(app, owned, apps.pids(profile))
     return app
+
+
+def cross_integrity_message(pids: list[int]) -> str:
+    levels = ", ".join(f"{pid}: {integrity.level(pid)}" for pid in pids)
+    mine = integrity.level_name(integrity.own_rid())
+    return (
+        f"Word runs at a lower integrity level ({levels}) than pilot ({mine}): COM cannot "
+        "reach it from here, so doc, layout, visible and the add-in reads fail. Use UIA "
+        "commands (ui, ribbon click, pane), run pilot unelevated, or launch Word without "
+        "--medium."
+    )
 
 
 def _blocking(profile: Profile | None) -> str:

@@ -23,7 +23,7 @@ from pathlib import Path
 
 from ..linux import procs as linux_procs
 from ..linux import x11
-from . import dialogs, paths, procs
+from . import dialogs, integrity, paths, procs
 from .errors import AppNotRunning, PilotError, Timeout
 from .native import WINDOWS, win32api, win32con, win32gui, win32process
 from .profiles import Profile
@@ -578,10 +578,15 @@ def launch(
     extra_args: list[str] | None = None,
     fresh: bool | None = None,
     pin_size: bool = True,
+    medium: bool = False,
 ) -> dict:
     """Start the app, or adopt one already running. Returns its status plus
-    adopted, killed, hwnd, ready and layout (the size it pinned, or null)."""
+    adopted, killed, hwnd, ready and layout (the size it pinned, or null).
+    `medium` starts it at the shell's integrity level (Windows), so an
+    elevated caller does not start an elevated app."""
     profile = profile_of(ctx)
+    if medium and not WINDOWS:
+        raise PilotError(f"--medium: {integrity.UNSUPPORTED}")
     if fresh is None:
         fresh = profile.launch == "fresh"
     bound = bound_pid(profile)
@@ -606,7 +611,10 @@ def launch(
     _run_hooks(ctx, "pre_launch")
     exe = profile.resolve_exe()
     args = [str(exe), *profile.args, *(extra_args or [])]
-    proc = start_process(args, launch_env(profile), app_log(profile))
+    if medium and integrity.needs_drop():
+        proc = integrity.start_medium(args, launch_env(profile))
+    else:
+        proc = start_process(args, launch_env(profile), app_log(profile))
 
     session = Session(app=ctx.name, pid=proc.pid, started_at=time.time(), launched=True)
     session.save(profile)
@@ -752,7 +760,7 @@ def _main_window_layout(profile: Profile, found: list[dict]) -> dict | None:
 
 
 def status(ctx: AppContext) -> dict:
-    """app, profile, running, pids, working_set_mb, session, session_error,
+    """app, profile, running, pids, working_set_mb, integrity, session, session_error,
     status_errors, bound_pid, bound_by, window, windows - plus what the app's
     status hooks add."""
     profile = profile_of(ctx)
@@ -772,6 +780,7 @@ def status(ctx: AppContext) -> dict:
         "running": bool(running),
         "pids": running,
         "working_set_mb": {pid: round(size / 2**20, 1) for pid, size in working_set.items()},
+        "integrity": {pid: integrity.level(pid) for pid in running},
         "session": asdict(saved) if saved else None,
         "session_error": session_error,
         "status_errors": status_errors,
