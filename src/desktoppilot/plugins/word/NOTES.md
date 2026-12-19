@@ -123,6 +123,31 @@ never loads it again; the Resiliency wipe does not undo that.
 `session.reset_load_behavior(name)` puts 2 back to 3 in every registration
 and reports each one. HKLM is written only from an elevated process.
 
+`pilot word addin load-behavior PROGID` reads an add-in's registrations and
+the value Word acts on (`effective`); `--set N` writes N into each one
+(`--key` for one only), for a test that runs Word without an add-in
+(`--set 2`) and then puts it back (`--set 3`, or the `before` it printed).
+Word reads it at its next start, so set it before `app launch`.
+
+### Medium integrity: drops from Explorer
+
+An elevated pilot starts an elevated Word, and Windows drops every drag
+from Explorer (medium) into it (UIPI). `app launch --medium` starts Word
+with the desktop shell's token, at medium, as a double-click does; the
+launch still wipes the Resiliency keys first, so Word does not reopen the
+last session's documents. `app status` gives each pid's `integrity`.
+To open a document in that Word, pass it as an argument:
+`pilot word app launch --medium C:\docs\report.docx`.
+
+**COM does not cross integrity levels.** An elevated pilot cannot reach a
+medium Word over COM (GetActiveObject says "Operation unavailable"; measured
+2026-12-19). So in that Word every COM command (`doc`, `layout`, `visible`,
+the add-in reads in `app status`) fails at once with a message that says
+so, and the launch is ready once the window is. UIA works: `ui`, `ribbon
+click`, `pane read`, `addin windows`, `dialogs`, `shot`, `window`. Use
+`--medium` only for a test that needs a drop from Explorer; `drag-files`
+comes from pilot and needs no `--medium`.
+
 ### Which Word is ours
 
 The tool drives the Word `app launch` started, or, after `app launch
@@ -233,6 +258,17 @@ Replace dialog box is open".
 
 Read documents over COM (`doc read`, `doc find`), never from the canvas:
 COM gives exact text, styles, list numbers, revisions and pages.
+
+- `doc list` names the open documents (which one is active) and the
+  Protected View windows. A stray drop of a file opens one of either.
+- `doc activate NAME` makes a document Word's active one (its name or full
+  path), so the next `doc`, `ribbon` and `pane` command acts on it. Word
+  may bring that window to the front.
+- `doc close-extra [--keep NAME]...` closes every Protected View window and
+  every document not kept (with no `--keep`: all but the active one),
+  without saving. Use it between steps of a multi-document test.
+- To maximize Word: `pilot word window move --state maximized` (it takes
+  the foreground). `app resize W H` pins a size in DIPs instead.
 
 - `doc open` leaves Protected View, so add-ins run. Alerts are off and
   a password is always passed (`--password`, or a dummy), so a protected

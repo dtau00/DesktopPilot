@@ -8,10 +8,14 @@ from __future__ import annotations
 import typer
 
 from desktoppilot.core import ui
-from desktoppilot.core.commands import app_context, app_profile, run_for
-from desktoppilot.core.errors import WalkCut
+from desktoppilot.core.commands import app_context, app_profile, run, run_for
+from desktoppilot.core.errors import PilotError, WalkCut
 
-from . import com, docs, layout, roots, visible
+from . import com, docs, layout, roots, session, visible
+
+KEEP_OPTION = typer.Option(
+    None, "--keep", help="A document to keep open (name or path); repeatable."
+)
 
 
 def groups() -> dict[str, typer.Typer]:
@@ -35,7 +39,9 @@ def _app(ctx: typer.Context):
 
 
 def _doc_group() -> typer.Typer:
-    group = typer.Typer(help="Document open/read/close, over Word's COM object model.")
+    group = typer.Typer(
+        help="Documents over Word's COM object model: open, list, activate, read, close."
+    )
 
     @group.command("open")
     def doc_open(
@@ -163,6 +169,27 @@ def _doc_group() -> typer.Typer:
     ):
         """Comments with the text they anchor to. JSON: count, comments."""
         run_for(ctx, "doc comments", lambda: docs.comments(docs.active_doc(_app(ctx)), limit=limit))
+
+    @group.command("list")
+    def doc_list(ctx: typer.Context):
+        """The open documents and the Protected View windows (a stray drop opens one). JSON: documents (name, path, active, windows, saved, read_only), protected_view (caption, path)."""
+        run_for(ctx, "doc list", lambda: docs.document_list(_app(ctx)))
+
+    @group.command("activate")
+    def doc_activate(
+        ctx: typer.Context,
+        name: str = typer.Argument(..., help="The document's name (report.docx) or full path."),
+    ):
+        """Make an open document Word's active document, so the next doc, ribbon and pane command acts on it. Word may bring its window to the front. JSON: activated (its name), path, active (Word's active document after)."""
+        run_for(ctx, "doc activate", lambda: docs.activate_doc(_app(ctx), name))
+
+    @group.command("close-extra")
+    def doc_close_extra(
+        ctx: typer.Context,
+        keep: list[str] = KEEP_OPTION,
+    ):
+        """Close every Protected View window, and every document --keep does not name (with no --keep: all but the active one), WITHOUT saving. For the windows a stray drop or a test left open. JSON: closed (names), protected_view_closed (captions), kept (names), not_open (--keep names that were not open)."""
+        run_for(ctx, "doc close-extra", lambda: docs.close_extra(_app(ctx), list(keep or [])))
 
     @group.command("revisions")
     def doc_revisions(
@@ -305,7 +332,35 @@ def _backstage_group() -> typer.Typer:
 
 
 def _addin_group() -> typer.Typer:
-    group = typer.Typer(help="Windows the add-in opens.")
+    group = typer.Typer(help="Windows the add-in opens, and an add-in's LoadBehavior.")
+
+    @group.command("load-behavior")
+    def addin_load_behavior(
+        progid: str = typer.Argument(..., help="The add-in's ProgId, e.g. MyAddin.Connect."),
+        set_to: int = typer.Option(
+            None,
+            "--set",
+            help="Write this LoadBehavior (3: load at startup, 2: off, 0: never) into every "
+            "registration; Word reads it at its next start.",
+        ),
+        key: str = typer.Option(
+            None, "--key", help="Only this registration, as `registrations` names it."
+        ),
+    ):
+        """An add-in's Word registrations (HKCU, then HKLM; 64-bit view first) and their LoadBehavior; --set writes a new one (HKLM only from an elevated pilot). Restore the old value after a test: `before` holds it. JSON: progid, effective (the value Word acts on), registrations (key, load_behavior); with --set also changed (key, before, after, set, reason when not set)."""
+
+        def body():
+            result: dict = {"progid": progid}
+            if set_to is not None:
+                changed = session.set_load_behavior(progid, set_to, key=key)
+                if not changed:
+                    raise PilotError(f"{progid!r} has no Word registration to set")
+                result["changed"] = changed
+            result["registrations"] = session.load_behavior(progid)
+            result["effective"] = session.effective_load_behavior(progid)
+            return result
+
+        run(body)
 
     @group.command("windows")
     def addin_windows(ctx: typer.Context):

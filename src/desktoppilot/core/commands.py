@@ -84,6 +84,7 @@ def build_app_cli(app_name: str, profile: Profile | None, reg: Registry) -> type
     from .cmd_misc import add_single_commands, clip_group, events_group
     from .cmd_record import record_group
     from .cmd_ui import ui_group
+    from .cmd_window import add_pixel_command, logfile_group, window_group
 
     root = typer.Typer(add_completion=False, help=app_help(app_name, profile))
 
@@ -125,7 +126,10 @@ def build_app_cli(app_name: str, profile: Profile | None, reg: Registry) -> type
     root.add_typer(image_group(), name="image")
     root.add_typer(events_group(profile), name="events")
     root.add_typer(record_group(), name="record")
+    root.add_typer(window_group(profile), name="window")
+    root.add_typer(logfile_group(), name="logfile")
     add_single_commands(root)
+    add_pixel_command(root)
 
     for name, group in reg.groups_for(app_name).items():
         root.add_typer(group, name=name)

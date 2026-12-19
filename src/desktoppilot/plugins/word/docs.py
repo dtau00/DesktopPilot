@@ -221,6 +221,98 @@ def close_doc(app, *, save: bool = False, full_name: str | None = None) -> str:
     return name
 
 
+def _documents(app) -> list:
+    return [
+        com_retry(lambda i=i: app.Documents.Item(i))
+        for i in range(1, com_retry(lambda: app.Documents.Count) + 1)
+    ]
+
+
+def _is_named(doc, name: str) -> bool:
+    """`name` is the document's Name (case ignored) or its full path."""
+    if com_retry(lambda: doc.Name).casefold() == name.casefold():
+        return True
+    return _same_path(str(com_retry(lambda: doc.FullName)), name)
+
+
+def document_list(app) -> dict:
+    """The open documents and the Protected View windows."""
+    active = (
+        com_retry(lambda: app.ActiveDocument.FullName)
+        if com_retry(lambda: app.Documents.Count)
+        else None
+    )
+    documents = [
+        {
+            "name": com_retry(lambda d=doc: d.Name),
+            "path": com_retry(lambda d=doc: d.FullName),
+            "active": com_retry(lambda d=doc: d.FullName) == active,
+            "windows": com_retry(lambda d=doc: d.Windows.Count),
+            "saved": bool(com_retry(lambda d=doc: d.Saved)),
+            "read_only": bool(com_retry(lambda d=doc: d.ReadOnly)),
+        }
+        for doc in _documents(app)
+    ]
+    protected = []
+    for i in range(1, com_retry(lambda: app.ProtectedViewWindows.Count) + 1):
+        window = com_retry(lambda i=i: app.ProtectedViewWindows.Item(i))
+        source = com_retry(lambda w=window: w.SourcePath)
+        name = com_retry(lambda w=window: w.SourceName)
+        protected.append(
+            {
+                "caption": com_retry(lambda w=window: w.Caption),
+                "path": str(Path(source) / name) if source else name,
+            }
+        )
+    return {"documents": documents, "protected_view": protected}
+
+
+def activate_doc(app, name: str) -> dict:
+    """Make the open document `name` (its Name or full path) Word's active
+    document."""
+    docs = _documents(app)
+    for doc in docs:
+        if _is_named(doc, name):
+            com_retry(lambda d=doc: d.Activate())
+            return {
+                "activated": com_retry(lambda d=doc: d.Name),
+                "path": com_retry(lambda d=doc: d.FullName),
+                "active": com_retry(lambda: app.ActiveDocument.Name),
+            }
+    names = [com_retry(lambda d=doc: d.Name) for doc in docs]
+    raise PilotError(f"no open document {name!r}; open: {names}")
+
+
+def close_extra(app, keep: list[str]) -> dict:
+    """Close every Protected View window, and every document that `keep`
+    does not name (the active one when `keep` is empty), without saving."""
+    protected = []
+    for i in range(com_retry(lambda: app.ProtectedViewWindows.Count), 0, -1):
+        window = com_retry(lambda i=i: app.ProtectedViewWindows.Item(i))
+        protected.append(com_retry(lambda w=window: w.Caption))
+        com_retry(lambda w=window: w.Close())
+    docs = _documents(app)
+    if not keep and docs:
+        keep = [com_retry(lambda: app.ActiveDocument.FullName)]
+    keeps = {id(doc): any(_is_named(doc, wanted) for wanted in keep) for doc in docs}
+    missing = [w for w in keep if not any(_is_named(d, w) for d in docs)]
+    closed, kept = [], []
+    com_set(app, "DisplayAlerts", WD_ALERTS_NONE)
+    for doc in docs:
+        name = com_retry(lambda d=doc: d.Name)
+        if keeps[id(doc)]:
+            kept.append(name)
+            continue
+        com_retry(lambda d=doc: d.Close(SaveChanges=WD_DO_NOT_SAVE))
+        closed.append(name)
+    return {
+        "closed": closed,
+        "protected_view_closed": protected,
+        "kept": kept,
+        "not_open": missing,
+    }
+
+
 def save_as(app, path: str | Path):
     doc = active_doc(app)
     target = Path(path).expanduser().resolve()
