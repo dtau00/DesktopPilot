@@ -35,11 +35,13 @@ def parse_button(name: str, automation_id: str, rect: tuple[int, int, int, int])
     """One button as JSON. `running` is the window count, 0 for a pinned app
     that does not run, None when the name is in a form this does not know
     (another language)."""
-    found = _RUNNING.match(name)
+    pinned = name.endswith(_PINNED)
+    base = name[: -len(_PINNED)] if pinned else name
+    found = _RUNNING.match(base)
     if found:
         app, running = found["app"], int(found["n"])
-    elif name.endswith(_PINNED):
-        app, running = name[: -len(_PINNED)], 0
+    elif pinned:
+        app, running = base, 0
     else:
         app, running = name, None
     appid = automation_id[len(_APPID) :] if automation_id.startswith(_APPID) else automation_id

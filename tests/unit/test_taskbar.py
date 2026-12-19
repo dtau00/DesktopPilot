@@ -34,6 +34,8 @@ BUTTONS = [
         ("Word pinned", "Word", 0),
         ("Bloc-notes - 1 fenêtre", "Bloc-notes - 1 fenêtre", None),
         ("A - B - 2 running windows", "A - B", 2),
+        ("File Explorer - 1 running window pinned", "File Explorer", 1),
+        ("Terminal - 3 running windows pinned", "Terminal", 3),
     ],
 )
 def test_parse_button_name(name, app, running):
